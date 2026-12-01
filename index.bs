@@ -8583,6 +8583,7 @@ NetworkCommand = (
   network.ContinueResponse //
   network.ContinueWithAuth //
   network.DisownData //
+  network.DisownStream //
   network.FailRequest //
   network.GetData //
   network.GetStream //
@@ -8606,6 +8607,7 @@ NetworkResult = (
   network.ContinueResponseResult /
   network.ContinueWithAuthResult /
   network.DisownDataResult /
+  network.DisownStreamResult /
   network.FailRequestResult /
   network.GetDataResult /
   network.GetStreamResult /
@@ -11003,11 +11005,6 @@ The [=remote end steps=] given |session| and |command parameters| are:
 The <dfn export for=commands>network.disownData</dfn> command releases a
 collected network data for a given [=network/collector=].
 
-For a collector whose [=network-collector/collector type=] is
-"<code>stream</code>", the <code>redirectCount</code> parameter is required and
-selects the body, as for [=commands/network.getStream=]. Releasing the body
-also releases its [=/stream=] handle.
-
 <dl>
    <dt>Command Type</dt>
    <dd>
@@ -11020,7 +11017,6 @@ also releases its [=/stream=] handle.
       network.DisownDataParameters = {
         dataType: network.DataType,
         collector: network.Collector,
-        ? redirectCount: js-uint,
         request: network.Request,
       }
     </pre>
@@ -11051,29 +11047,81 @@ The [=remote end steps=] given |session| and |command parameters| are:
    [=error=] with [=error code=] [=no such network collector=].
 
 1. If |collectors|[|collector id|]'s [=network-collector/collector type=] is
-   "<code>stream</code>":
-
-   1. If |command parameters| does not [=map/contain=]
-      "<code>redirectCount</code>", return [=error=] with [=error code=]
-      [=invalid argument=].
-
-   1. Let |redirect count| be |command parameters|["<code>redirectCount</code>"].
-
-   1. Let |record| be [=get a network stream record=] with |session|,
-      |collector id|, |request id|, |redirect count| and |data type|.
-
-   1. If |record| is null, return [=error=] with [=error code=] [=no such
-      network data=].
-
-   1. [=Release a network stream record=] given |session| and |record|.
-
-   1. Return [=success=] with data [=null=].
+   "<code>stream</code>", return [=error=] with [=error code=] [=invalid
+   argument=].
 
 1. Let |collected data| be [=get collected data=] with |request id| and |data type|.
 
 1. If |collected data| is null, return [=error=] with [=error code=] [=no such network data=].
 
 1. [=Remove collector from data=] with |collected data| and |collector id|.
+
+1. Return [=success=] with data [=null=].
+
+</div>
+
+#### The network.disownStream Command ####  {#command-network-disownStream}
+
+The <dfn export for=commands>network.disownStream</dfn> command releases a
+response body captured by a [=network/collector=] whose
+[=network-collector/collector type=] is "<code>stream</code>". Releasing the
+body also releases its [=/stream=] handle.
+
+The <code>redirectCount</code> parameter selects the body, as for
+[=commands/network.getStream=].
+
+<dl>
+   <dt>Command Type</dt>
+   <dd>
+    <pre class="cddl" data-cddl-module="remote-cddl">
+      network.DisownStream = (
+        method: "network.disownStream",
+        params: network.DisownStreamParameters
+      )
+
+      network.DisownStreamParameters = {
+        collector: network.Collector,
+        dataType: network.DataType,
+        redirectCount: js-uint,
+        request: network.Request,
+      }
+    </pre>
+   </dd>
+   <dt>Return Type</dt>
+   <dd>
+      <pre class="cddl" data-cddl-module="local-cddl">
+      network.DisownStreamResult = EmptyResult
+      </pre>
+   </dd>
+</dl>
+
+<div algorithm="remote end steps for network.disownStream">
+The [=remote end steps=] given |session| and |command parameters| are:
+
+1. Let |collector id| be |command parameters|["<code>collector</code>"].
+
+1. Let |data type| be |command parameters|["<code>dataType</code>"].
+
+1. Let |redirect count| be |command parameters|["<code>redirectCount</code>"].
+
+1. Let |request id| be |command parameters|["<code>request</code>"].
+
+1. Let |collectors| be |session|'s [=network collectors=].
+
+1. If |collectors| does not [=map/contain=] |collector id|, return [=error=]
+   with [=error code=] [=no such network collector=].
+
+1. If |collectors|[|collector id|]'s [=network-collector/collector type=] is not
+   "<code>stream</code>", return [=error=] with [=error code=] [=invalid
+   argument=].
+
+1. Let |record| be [=get a network stream record=] with |session|, |collector
+   id|, |request id|, |redirect count| and |data type|.
+
+1. If |record| is null, return [=error=] with [=error code=] [=no such network
+   data=].
+
+1. [=Release a network stream record=] given |session| and |record|.
 
 1. Return [=success=] with data [=null=].
 
@@ -11137,6 +11185,10 @@ The [=remote end steps=] given |session| and |command parameters| are:
 
 The <dfn export for=commands>network.getData</dfn> command retrieves a
 network data if it is available.
+
+This command does not work with collectors whose
+[=network-collector/collector type=] is "<code>stream</code>". To read a body
+captured by such a collector, use [=commands/network.getStream=] instead.
 
 <dl>
    <dt>Command Type</dt>
