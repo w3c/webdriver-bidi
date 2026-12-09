@@ -219,6 +219,7 @@ spec: HTML; urlPrefix: https://html.spec.whatwg.org/multipage/
     text: activation notification; url: interaction.html#activation-notification
     text: active window; url: document-sequences.html#nav-window
     text: alert; url: timers-and-user-prompts.html#dom-alert
+    text: apply the traverse history step; url: browsing-the-web.html#apply-the-traverse-history-step
     text: associated `Document`; url: nav-history-apis.html#concept-document-window
     text: close; url: document-sequences.html#close-a-top-level-traversable
     text: disabled; url: form-control-infrastructure.html#concept-fe-disabled
@@ -226,6 +227,7 @@ spec: HTML; urlPrefix: https://html.spec.whatwg.org/multipage/
     text: confirm; url: timers-and-user-prompts.html#dom-confirm
     text: context mode; url: /canvas.html#offscreencanvas-context-mode
     text: create a classic script; url: webappapis.html#creating-a-classic-script
+    text: current document readiness; url: dom.html#current-document-readiness
     text: create a new browsing context; url: browsers.html#creating-a-new-browsing-context
     text: create a new top-level traversable; url: document-sequences.html#creating-a-new-top-level-traversable
     text: default script fetch options; url: webappapis.html#default-script-fetch-options
@@ -233,6 +235,7 @@ spec: HTML; urlPrefix: https://html.spec.whatwg.org/multipage/
     text: descendant navigables; url: document-sequences.html#descendant-navigables
     text: environment settings object's Realm; url: webappapis.html#environment-settings-object's-realm
     text: focused area of the document; url: interaction.html#focused-area-of-the-document
+    text: get all navigables whose current session history entry will change or reload; url: browsing-the-web.html#get-all-navigables-whose-current-session-history-entry-will-change-or-reload
     text: getting all used history steps; url:browsing-the-web.html#getting-all-used-history-steps
     text: hidden; url: document-sequences.html#system-visibility-state
     text: history handling behavior; url: browsing-the-web.html#history-handling-behavior
@@ -261,7 +264,6 @@ spec: HTML; urlPrefix: https://html.spec.whatwg.org/multipage/
     text: shared worker; url: workers.html#shared-workers
     text: system visibility state; url: document-sequences.html#system-visibility-state
     text: traversable navigable; url:document-sequences.html#traversable-navigable
-    text: traverse the history by a delta; url: browsing-the-web.html#traverse-the-history-by-a-delta
     text: update the file selection; url: input.html#update-the-file-selection
     text: visible; url: document-sequences.html#system-visibility-state
     text: worker event loop; url: webappapis.html#worker-event-loop-2
@@ -5659,6 +5661,7 @@ traverses the history of a given navigable by a delta.
       browsingContext.TraverseHistoryParameters = {
         context: browsingContext.BrowsingContext,
         delta: js-int,
+        ? wait: browsingContext.ReadinessState,
       }
       </pre>
    </dd>
@@ -5669,6 +5672,70 @@ traverses the history of a given navigable by a delta.
     </pre>
    </dd>
 </dl>
+
+A <dfn>history traversal wait</dfn> is a [=struct=] with:
+
+* [=struct/item=] named <dfn for="history traversal wait">navigable</dfn>,
+  which is a [=/top-level traversable=];
+* [=struct/item=] named <dfn for="history traversal wait">documents</dfn>,
+  which is null or a [=/set=] of {{Document}} objects;
+* [=struct/item=] named <dfn for="history traversal wait">wait condition</dfn>,
+  which is a string matching the <code>browsingContext.ReadinessState</code>
+  production.
+
+The [=remote end=] has <dfn>history traversal waits</dfn>, which is a [=/map=]
+between resume ids and [=history traversal waits=]. It is initially empty.
+
+<div algorithm>
+A {{Document}} |document| <dfn>has reached the readiness state</dfn>
+|readiness state| if the following steps return true:
+
+1. If |readiness state| is "<code>none</code>", return true.
+
+1. If |document|'s [=current document readiness=] is "<code>complete</code>",
+   return true.
+
+1. If |readiness state| is "<code>interactive</code>" and |document|'s
+   [=Document/load timing info=]'s [=document load timing info/DOM content
+   loaded event end time=] is not 0, return true.
+
+1. Return false.
+
+Note: A {{Document}} that is restored from the back/forward cache, or that
+stays the same because the traversal is same-document, has normally already
+reached every readiness state.
+
+</div>
+
+<div algorithm>
+To <dfn>update history traversal waits</dfn>:
+
+1. [=map/For each=] |resume id| → |wait| of a [=map/clone=] of [=history
+   traversal waits=]:
+
+  1. If |wait|'s [=history traversal wait/documents=] is null, [=continue=].
+
+  1. [=set/For each=] |document| of a [=set/clone=] of |wait|'s [=history
+     traversal wait/documents=]:
+
+    1. If |document| is not [=fully active=], or |document| [=has reached the
+       readiness state=] |wait|'s [=history traversal wait/wait condition=],
+       [=set/remove=] |document| from |wait|'s [=history traversal
+       wait/documents=].
+
+       Note: A {{Document}} stops being [=fully active=] if another navigation
+       replaces it or its navigable is destroyed. The command then stops
+       waiting for it, as <code>browsingContext.navigate</code> does when its
+       navigation is aborted.
+
+  1. If |wait|'s [=history traversal wait/documents=] is [=set/empty=]:
+
+    1. [=map/Remove=] [=history traversal waits=][|resume id|].
+
+    1. [=Resume=] with "<code>history traversal ready</code>", |resume id|,
+       and null.
+
+</div>
 
 <div algorithm="remote end steps for browsingContext.traverseHistory">
 The [=remote end steps=] with |command parameters| are:
@@ -5683,7 +5750,19 @@ The [=remote end steps=] with |command parameters| are:
 
 1. Let |delta| be |command parameters|["<code>delta</code>"].
 
+1. Let |readiness state| be "<code>none</code>".
+
+1. If |command parameters| [=map/contains=] "<code>wait</code>", set
+   |readiness state| to |command parameters|["<code>wait</code>"].
+
 1. Let |resume id| be a unique string.
+
+1. Let |wait| be a new [=history traversal wait=] with
+   [=history traversal wait/navigable=] |navigable|,
+   [=history traversal wait/documents=] null, and
+   [=history traversal wait/wait condition=] |readiness state|.
+
+1. Set [=history traversal waits=][|resume id|] to |wait|.
 
 1. [=Queue a task=] on |navigable|'s [=session history traversal queue=] to run
    the following steps:
@@ -5695,26 +5774,83 @@ The [=remote end steps=] with |command parameters| are:
 
     1. Let |target index| be |current index| plus |delta|.
 
-    1. Let |valid entry| be false if |all steps|[|target index|] does not exist,
-       or true otherwise.
+    1. If |all steps|[|target index|] does not exist, [=resume=] with
+       "<code>history traversed</code>", |resume id|, and
+       ("<code>no such history entry</code>", an empty [=/list=]), and abort
+       these steps.
 
-    1. [=Resume=] with "<code>check history</code>", |resume id|, and
-       |valid entry|.
+    1. Let |target step| be |all steps|[|target index|].
 
-1. Let |is valid entry| be [=await=] with «"<code>check history</code>"», and
-   |resume id|.
+    1. Let |changing navigables| be the result of [=get all navigables whose
+       current session history entry will change or reload=] given |navigable|
+       and |target step|.
 
-1. If |is valid entry| is false, return [=error=] with error code [=no such
-   history entry=].
+    1. Let |result| be the result of [=apply the traverse history step|applying
+       the traverse history step=] |target step| to |navigable|, given null,
+       null, and "<code>browser UI</code>".
 
-1. [=Traverse the history by a delta=] given |delta| and |navigable|.
+    1. [=Resume=] with "<code>history traversed</code>", |resume id|, and
+       (|result|, |changing navigables|).
 
-   ISSUE: There is a race condition in the algorithm as written because by the
-   time we try to navigate the target session history entry might not
-   exist. Once we support waiting for history to navigate we can handle this
-   more robustly.
+    Note: Checking that the target entry exists and applying the history step
+    happen in the same task, so the session history cannot change in between.
+    The traversal is applied once every navigable that changes has its new
+    [=active document=], and any <code>popstate</code> or <code>pageshow</code>
+    events for those documents have been fired.
 
-1. TODO: Support waiting for the history traversal to complete.
+1. Let (|event received|, |traversal|) be [=await=] with «"<code>history
+   traversed</code>", "<code>navigable destroyed</code>"», and |resume id|.
+
+1. If |event received| is "<code>navigable destroyed</code>", return [=error=]
+   with [=error code=] [=unknown error=].
+
+1. Let (|result|, |changing navigables|) be |traversal|.
+
+1. If |result| is not "<code>applied</code>", [=map/remove=] [=history
+   traversal waits=][|resume id|].
+
+1. If |result| is "<code>no such history entry</code>", return [=error=] with
+   [=error code=] [=no such history entry=].
+
+1. If |result| is not "<code>applied</code>", return [=error=] with [=error
+   code=] [=unknown error=].
+
+   Note: This is the case if the traversal was canceled, for example by a
+   <code>beforeunload</code> prompt or by a <code>navigate</code> event
+   handler.
+
+1. Let |documents| be an empty [=/set=].
+
+1. [=list/For each=] |changing navigable| of |changing navigables|:
+
+   1. Let |document| be |changing navigable|'s [=active document=].
+
+   1. If |document| is [=fully active=] and |document| has not [=has reached
+      the readiness state|reached the readiness state=] |readiness state|,
+      [=set/append=] |document| to |documents|.
+
+1. If |documents| is [=set/empty=]:
+
+   1. [=map/Remove=] [=history traversal waits=][|resume id|].
+
+   Note: This is the case if |readiness state| is "<code>none</code>", if the
+   traversal is same-document, if every changed {{Document}} was restored from
+   the back/forward cache, or if |delta| is 0 and nothing changed.
+
+1. Otherwise:
+
+   1. Set |wait|'s [=history traversal wait/documents=] to |documents|.
+
+   1. Let (|event received|, <var ignore>ignored</var>) be [=await=] with
+      «"<code>history traversal ready</code>", "<code>navigable
+      destroyed</code>"», and |resume id|.
+
+      Note: [=Update history traversal waits=] runs when one of the
+      {{Document}}s fires <code>DOMContentLoaded</code> or <code>load</code>,
+      or stops being [=fully active=].
+
+   1. If |event received| is "<code>navigable destroyed</code>", return
+      [=error=] with [=error code=] [=unknown error=].
 
 1. Let |body| be a [=/map=] matching the
    <code>browsingContext.TraverseHistoryResult</code> production.
@@ -5867,6 +6003,18 @@ The [=remote end event trigger=] is:
 
 The [=remote end event trigger=] is
 the <dfn export>WebDriver BiDi navigable destroyed</dfn> steps given [=/navigable=] |navigable|:
+
+1. [=map/For each=] |resume id| → |wait| of a [=map/clone=] of [=history
+   traversal waits=]:
+
+  1. If |wait|'s [=history traversal wait/navigable=] is |navigable|:
+
+    1. [=map/Remove=] [=history traversal waits=][|resume id|].
+
+    1. [=Resume=] with "<code>navigable destroyed</code>", |resume id|, and
+       null.
+
+1. [=Update history traversal waits=].
 
 1. Let |params| be the result of [=get the navigable info=], given
    |navigable|, null, and true.
@@ -6066,6 +6214,8 @@ given [=/navigable=] |navigable| and [=WebDriver BiDi navigation status|navigati
 1. [=Resume=] with "<code>domContentLoaded</code>", |navigation id|, and
    |navigation status|.
 
+1. [=Update history traversal waits=].
+
 1. For each |session| in the [=set of sessions for which an event is enabled=]
    given "<code>browsingContext.domContentLoaded</code>" and |related navigables|:
 
@@ -6104,6 +6254,8 @@ The [=remote end event trigger=] is the <dfn export>WebDriver BiDi load complete
 
 1. [=Resume=] with "<code>load</code>", |navigation id| and
    |navigation status|.
+
+1. [=Update history traversal waits=].
 
 1. For each |session| in the [=set of sessions for which an event is enabled=]
    given "<code>browsingContext.load</code>" and |related navigables|:
@@ -6332,6 +6484,8 @@ given [=/navigable=] |navigable| and [=WebDriver BiDi navigation status|navigati
 1. Let |navigation id| be |navigation status|'s [=WebDriver BiDi navigation status/id=].
 
 1. [=Resume=] with "<code>navigation committed</code>", |navigation id|, and |navigation status|.
+
+1. [=Update history traversal waits=].
 
 1. For each |session| in the [=set of sessions for which an event is enabled=]
    given "<code>browsingContext.navigationCommitted</code>" and |related navigables|:
