@@ -1063,13 +1063,11 @@ A [=BiDi session=] |session| is <dfn>associated with connection</dfn>
 Note: Each [=connection=] is associated with at most one [=BiDi session=].
 
 When a [=message transport=] receives a message over a [=connection=]
-|connection|, the [=message transport=] must deserialize the message to an
-Infra value |message|. A [=remote end=] must then [=handle an incoming
-message=] given |connection| and |message|.
-
-If a [=message transport=] cannot deserialize a message received over a
-[=connection=] |connection|, a [=remote end=] must [=send an error response=]
-given |connection|, null, and [=invalid argument=].
+|connection|, the [=message transport=] must attempt to deserialize the message
+to an Infra value. If deserialization succeeds with |message|, the [=remote
+end=] must [=handle an incoming message=] given |connection| and |message|.
+Otherwise, the [=remote end=] must [=send an error response=] given
+|connection|, null, and [=invalid argument=].
 
 When <dfn>the connection is closed</dfn> for a [=connection=] |connection|,
 a [=remote end=] must [=handle a connection closing=] given |connection|.
@@ -2274,7 +2272,7 @@ The [=remote end steps=] given |session| and <var ignore>command parameters</var
 
 1. Return [=success=] with data null, and in parallel run the following steps:
 
-  1. Wait until the [=Send a connection message=] steps have been called with the
+  1. Wait until the [=send a connection message=] steps have completed with the
      response to this command.
 
      Issue: this is rather imprecise language, but hopefully it's clear that the
@@ -2833,7 +2831,7 @@ The [=remote end steps=] with |session| and <var ignore>command parameters</var>
    return [=error=] with [=error code=] [=unable to close browser=], and then
    run the following steps [=in parallel=]:
 
-    1. Wait until the [=Send a connection message=] steps have been called with the
+    1. Wait until the [=send a connection message=] steps have completed with the
        response to this command.
 
     1. [=Cleanup the session=] with |session|.
@@ -2852,7 +2850,7 @@ The [=remote end steps=] with |session| and <var ignore>command parameters</var>
 
 1. Return [=success=] with data null, and run the following steps [=in parallel=].
 
-  1. Wait until the [=Send a connection message=] steps have been called with the
+  1. Wait until the [=send a connection message=] steps have completed with the
      response to this command.
 
   1. [=Cleanup the session=] with |session|.
