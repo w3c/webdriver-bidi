@@ -247,6 +247,7 @@ spec: HTML; urlPrefix: https://html.spec.whatwg.org/multipage/
     text: parent; for:navigable; url: document-sequences.html#nav-parent
     text: prompt to unload; url: browsing-the-web.html#prompt-to-unload-a-document
     text: prompt; url: timers-and-user-prompts.html#dom-prompt
+    text: relevant value; url: form-control-infrastructure.html#concept-textarea/input-relevant-value
     text: report an error; url: webappapis.html#report-the-error
     text: run the animation frame callbacks; url: imagebitmap-and-animations.html#run-the-animation-frame-callbacks
     text: same origin domain; url: browsers.html#same-origin-domain
@@ -259,6 +260,7 @@ spec: HTML; urlPrefix: https://html.spec.whatwg.org/multipage/
     text: set up a worker environment settings object; url: workers.html#set-up-a-worker-environment-settings-object
     text: set up a worklet environment settings object; url: worklets.html#set-up-a-worklet-environment-settings-object
     text: shared worker; url: workers.html#shared-workers
+    text: spelling and grammar checking; url: interaction.html#spelling-and-grammar-checking
     text: system visibility state; url: document-sequences.html#system-visibility-state
     text: traversable navigable; url:document-sequences.html#traversable-navigable
     text: traverse the history by a delta; url: browsing-the-web.html#traverse-the-history-by-a-delta
@@ -815,6 +817,9 @@ with the following additional codes:
   <dt><dfn for=errors export>no such storage partition</dfn>
   <dd>Tried to access data in a non-existent storage partition.
 
+  <dt><dfn for=errors export>no such text marker</dfn>
+  <dd>Tried to remove an unknown text marker.
+
   <dt><dfn for=errors export>no such user context</dfn>
   <dd>Tried to reference an unknown [=user context=].
 
@@ -857,6 +862,7 @@ ErrorCode = "invalid argument" /
             "no such screencast" /
             "no such script" /
             "no such storage partition" /
+            "no such text marker" /
             "no such user context" /
             "no such web extension" /
             "session not created" /
@@ -1837,6 +1843,12 @@ To <dfn>cleanup the session</dfn> given |session|:
    1. [=Stop a screencast recording=] given |screencast recording|.
 
    1. [=map/Remove=] |screencast recording| from [=screencast recordings map=].
+
+1. For each |marker id| in |session|'s [=text marker ids=], run
+   [=implementation-defined=] steps to stop flagging the text that was flagged
+   for |marker id|.
+
+1. [=list/Empty=] |session|'s [=text marker ids=].
 
 1. If [=active sessions=] is [=list/empty=], [=cleanup remote end state=].
 
@@ -3276,6 +3288,7 @@ The progress of navigation is communicated using an immutable [=struct=]
 <pre class="cddl" data-cddl-module="remote-cddl">
 BrowsingContextCommand = (
   browsingContext.Activate //
+  browsingContext.AddTextMarker //
   browsingContext.CaptureScreenshot //
   browsingContext.Close //
   browsingContext.Create //
@@ -3285,6 +3298,7 @@ BrowsingContextCommand = (
   browsingContext.Navigate //
   browsingContext.Print //
   browsingContext.Reload //
+  browsingContext.RemoveTextMarker //
   browsingContext.SetBypassCSP //
   browsingContext.SetViewport //
   browsingContext.StartScreencast //
@@ -3298,6 +3312,7 @@ BrowsingContextCommand = (
 <pre class="cddl" data-cddl-module="local-cddl">
 BrowsingContextResult = (
   browsingContext.ActivateResult /
+  browsingContext.AddTextMarkerResult /
   browsingContext.CaptureScreenshotResult /
   browsingContext.CloseResult /
   browsingContext.CreateResult /
@@ -3307,6 +3322,7 @@ BrowsingContextResult = (
   browsingContext.NavigateResult /
   browsingContext.PrintResult /
   browsingContext.ReloadResult /
+  browsingContext.RemoveTextMarkerResult /
   browsingContext.SetBypassCSPResult /
   browsingContext.SetViewportResult /
   browsingContext.StartScreencastResult /
@@ -3422,6 +3438,10 @@ To <dfn>stop a screencast recording</dfn> given a [=screencast recording=] |reco
 1. Wait until |recording|'s [=screencast recording/state=] is "<code>stopped</code>".
 
 </div>
+
+A [=BiDi session=] has a <dfn>text marker ids</dfn> which is a [=/set=] of
+all marker ids that have been issued to the [=local end=] by
+<code>browsingContext.addTextMarker</code> but which have not yet been removed.
 
 ### Types ### {#module-browsingcontext-types}
 
@@ -3828,6 +3848,118 @@ To <dfn>activate a navigable</dfn> given |navigable|:
     Note: This does not change the [=focused area of the document=] except as mandated by other specifications.
 
 1. Return [=success=] with data null.
+
+</div>
+
+#### The browsingContext.addTextMarker Command ####  {#command-browsingContext-addTextMarker}
+
+The <dfn export for=commands>browsingContext.addTextMarker</dfn> command flags a
+range of an element's text as misspelled or grammatically incorrect.
+
+<dl>
+   <dt>Command Type</dt>
+   <dd>
+    <pre class="cddl" data-cddl-module="remote-cddl">
+      browsingContext.AddTextMarker = (
+        method: "browsingContext.addTextMarker",
+        params: browsingContext.AddTextMarkerParameters
+      )
+
+      browsingContext.AddTextMarkerParameters = {
+        context: browsingContext.BrowsingContext,
+        element: script.SharedReference,
+        type: "spelling" / "grammar",
+        start: js-uint,
+        end: js-uint,
+      }
+    </pre>
+   </dd>
+   <dt>Return Type</dt>
+   <dd>
+    <pre class="cddl" data-cddl-module="local-cddl">
+      browsingContext.AddTextMarkerResult = {
+        marker: browsingContext.TextMarker
+      }
+    </pre>
+    <pre class="cddl" data-cddl-module="local-cddl,remote-cddl">
+      browsingContext.TextMarker = text
+    </pre>
+   </dd>
+</dl>
+
+An {{Element}} is a <dfn>text control</dfn> if it is a <{textarea}> element, or an
+<{input}> element to which {{HTMLInputElement/setSelectionRange()}} applies.
+
+<div algorithm>
+The <dfn>text offset boundary point</dfn> given an {{Element}} |element| and an
+integer |offset| is:
+
+1. [=Assert=]: |offset| is less than or equal to the [=string/length=] of
+   |element|'s [=descendant text content=].
+
+1. Let |remaining| be |offset|.
+
+1. For each {{Text}} [=node=] |node| that is a [=tree/descendant=] of |element|,
+   in [=tree order=]:
+
+   1. If |remaining| is less than or equal to |node|'s [=Node/length=], return
+      the [=boundary point=] (|node|, |remaining|).
+
+   1. Set |remaining| to |remaining| minus |node|'s [=Node/length=].
+
+1. [=Assert=]: this step is not reached.
+
+</div>
+
+<div algorithm="remote end steps for browsingContext.addTextMarker">
+
+The [=remote end steps=] given |session| and |command parameters| are:
+
+1. Let |realm| be the result of [=trying=] to [=get a realm from a navigable=]
+   with |command parameters|["<code>context</code>"] and null.
+
+1. Let |element| be the result of [=trying=] to [=deserialize remote reference=]
+   with |command parameters|["<code>element</code>"], |realm|, and |session|.
+
+1. If |element| doesn't implement {{Element}}, return [=error=] with [=error code=]
+   [=no such element=].
+
+1. Let |start| be |command parameters|["<code>start</code>"].
+
+1. Let |end| be |command parameters|["<code>end</code>"].
+
+1. If |start| is greater than or equal to |end|, return [=error=] with
+   [=error code=] [=invalid argument=].
+
+1. If |element| is a [=text control=], let |text| be |element|'s
+   [=relevant value=]. Otherwise, let |text| be |element|'s
+   [=descendant text content=].
+
+1. If |end| is greater than |text|'s [=string/length=], return [=error=] with
+   [=error code=] [=invalid argument=].
+
+1. Let |marker id| be the string representation of a [[!RFC9562|UUID]].
+
+1. If |element| is a [=text control=], let |marked text| be the [=code units=] of
+   |text| at positions |start|, inclusive, to |end|, exclusive. Otherwise, let
+   |marked text| be the [=range=] whose <a spec=dom for=range>start</a> is the
+   [=text offset boundary point=] given |element| and |start|, and whose
+   <a spec=dom for=range>end</a> is the [=text offset boundary point=] given
+   |element| and |end|.
+
+1. Run [=implementation-defined=] steps to flag |marked text| for |marker id| as
+   misspelled, if |command parameters|["<code>type</code>"] is
+   "<code>spelling</code>", or as grammatically incorrect, if it is
+   "<code>grammar</code>", as if the user agent's own
+   [=spelling and grammar checking=] had flagged it.
+
+1. [=set/Append=] |marker id| to |session|'s [=text marker ids=].
+
+1. Let |body| be a new [=/map=] matching the
+   <code>browsingContext.AddTextMarkerResult</code> production, with the
+   <code>marker</code> field set to |marker id|.
+
+1. Return [=success=] with data |body|.
 
 </div>
 
@@ -5169,6 +5301,51 @@ The [=remote end steps=] with |command parameters| are:
 1. Return the result of [=await a navigation=] with |navigable|, |request|, |wait
    condition|, history handling "<code>reload</code>", and ignore
    cache |ignore cache|.
+
+</div>
+
+#### The browsingContext.removeTextMarker Command ####  {#command-browsingContext-removeTextMarker}
+
+The <dfn export for=commands>browsingContext.removeTextMarker</dfn> command
+removes a text marker.
+
+<dl>
+   <dt>Command Type</dt>
+   <dd>
+    <pre class="cddl" data-cddl-module="remote-cddl">
+      browsingContext.RemoveTextMarker = (
+        method: "browsingContext.removeTextMarker",
+        params: browsingContext.RemoveTextMarkerParameters
+      )
+
+      browsingContext.RemoveTextMarkerParameters = {
+        marker: browsingContext.TextMarker
+      }
+    </pre>
+   </dd>
+   <dt>Return Type</dt>
+   <dd>
+    <pre class="cddl" data-cddl-module="local-cddl">
+      browsingContext.RemoveTextMarkerResult = EmptyResult
+    </pre>
+   </dd>
+</dl>
+
+<div algorithm="remote end steps for browsingContext.removeTextMarker">
+
+The [=remote end steps=] given |session| and |command parameters| are:
+
+1. Let |marker id| be |command parameters|["<code>marker</code>"].
+
+1. If |session|'s [=text marker ids=] does not [=set/contain=] |marker id|,
+   return [=error=] with [=error code=] [=no such text marker=].
+
+1. Run [=implementation-defined=] steps to stop flagging the text that was
+   flagged for |marker id|.
+
+1. [=set/Remove=] |marker id| from |session|'s [=text marker ids=].
+
+1. Return [=success=] with data null.
 
 </div>
 
