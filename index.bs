@@ -584,6 +584,7 @@ the remainder of the specification.
 <pre class="cddl" data-cddl-module="remote-cddl">
 Command = {
   id: js-uint,
+  ? sessionId: text,
   CommandData,
   Extensible,
 }
@@ -617,6 +618,7 @@ Message = (
 CommandResponse = {
   type: "success",
   id: js-uint,
+  ? sessionId: text,
   result: ResultData,
   Extensible
 }
@@ -624,6 +626,7 @@ CommandResponse = {
 ErrorResponse = {
   type: "error",
   id: js-uint / null,
+  ? sessionId: text,
   error: ErrorCode,
   message: text,
   ? stacktrace: text,
@@ -648,6 +651,7 @@ EmptyResult = {
 
 Event = {
   type: "event",
+  sessionId: text,
   EventData,
   Extensible
 }
@@ -760,6 +764,18 @@ A command that can run without an active session is a <dfn export>static
 command</dfn>. Commands are not static commands unless stated in their
 definition.
 
+When commands are sent from the [=local end=] they can have a
+<code>sessionId</code> field. The value of this field is the [=session ID=] of
+the [=BiDi session=] in which the [=remote end=] runs the command. The field
+can be absent only if the connection is associated with one [=BiDi session=].
+In that case the [=remote end=] runs the command in that session. [=Static
+commands=] cannot have a <code>sessionId</code> field.
+
+Note: The <code>sessionId</code> field lets a [=local end=] use more than one
+[=BiDi session=] on one connection. Responses to commands which have a
+<code>sessionId</code> field, and all events, have a <code>sessionId</code>
+field that identifies the [=BiDi session=] they belong to.
+
 When commands are sent from the [=local end=] they have a command id. This is an
 identifier used by the [=local end=] to identify the response from a particular
 command. From the point of view of the [=remote end=] this identifier is opaque
@@ -768,6 +784,10 @@ and cannot be used internally to identify the command.
 Note: This is because the command id is entirely controlled by the [=local end=]
 and isn't necessarily unique over the course of a session. For example a [=local
 end=] which ignores all responses could use the same command id for each command.
+
+Note: Command ids belong to a connection, not to a [=BiDi session=]. A [=local
+end=] that uses more than one session on a connection needs command ids that
+are unique across those sessions to identify the responses.
 
 The <dfn export>set of all command names</dfn> is a [=/set=] containing
 all the defined [=command names=], including any belonging to [=extension
@@ -1050,8 +1070,8 @@ established from |listener| must be TLS encrypted.
 A [=remote end=] has a [=/set=] of [=WebSocket listeners=] <dfn>active
 listeners</dfn>, which is initially empty.
 
-A [=remote end=] has a [=/set=] of <dfn>WebSocket connections not associated with a
-session</dfn>, which is initially empty.
+A [=remote end=] has a [=/set=] of <dfn>BiDi-only connections</dfn>, which is
+initially empty.
 
 A <dfn>WebSocket connection</dfn> is a network connection that follows the
 requirements of the [[!RFC6455|WebSocket protocol]]
@@ -1063,8 +1083,13 @@ initially empty.
 A [=BiDi session=] |session| is <dfn>associated with connection</dfn>
 |connection| if |session|'s [=session WebSocket connections=] contains |connection|.
 
-Note: Each [=WebSocket connection=] is associated with at most one [=BiDi
-session=].
+The <dfn>sessions associated with a connection</dfn> |connection| is the
+[=/list=] of all [=BiDi sessions=] that are [=associated with connection=]
+|connection|.
+
+Note: A [=WebSocket connection=] in [=BiDi-only connections=] can be
+associated with zero or more [=BiDi sessions=]. All other [=WebSocket
+connections=] are associated with at most one [=BiDi session=].
 
 <div>
 
@@ -1087,8 +1112,7 @@ accept the incoming connection:
        connection should be accepted, and if it is not stop running these
        steps and act as if the requested service is not available.
 
-    1. Add the connection to [=WebSocket connections not associated with a
-       session=].
+    1. Add the connection to [=BiDi-only connections=].
 
     1. Return.
 
@@ -1219,17 +1243,13 @@ To <dfn>handle an incoming message</dfn> given a [=WebSocket connection=]
    Issue: Nothing seems to define what [=status codes|status code=]
    is used for UTF-8 errors.
 
-1. If there is a [=BiDi Session=] [=associated with connection=] |connection|,
-   let |session| be that session. Otherwise if |connection| is in [=WebSocket
-   connections not associated with a session=], let |session| be
-   null. Otherwise, return.
+1. If |connection| is not in [=BiDi-only connections=] and the [=sessions
+   associated with a connection=] |connection| is [=list/empty=], return.
 
 1. Let |parsed| be the result of [=parse JSON into Infra values|parsing JSON
    into Infra values=] given |data|. If this throws an exception, then [=send
    an error response=] given |connection|, null, and [=invalid argument=], and
    finally return.
-
-1. If |session| is not null and not in [=active sessions=] then return.
 
 1. Match |parsed| against the {^remote end definition^}. If this results in a
    match:
@@ -1245,9 +1265,19 @@ To <dfn>handle an incoming message</dfn> given a [=WebSocket connection=]
 
    1. Let |command| be the command with [=command name=] |method|.
 
-   1. If |session| is null and |command| is not a [=static command=], then
-      [=send an error response=] given |connection|, |command id|, and [=invalid
-      session id=], and return.
+   1. Let |session id| be |matched|["<code>sessionId</code>"] if |matched|
+      [=map/contains=] "<code>sessionId</code>", otherwise null.
+
+   1. Let |session result| be the result of [=get the session for a command=]
+      given |connection|, |command|, and |session id|.
+
+   1. If |session result| is an [=error=], then [=send an error response=] given
+      |connection|, |command id|, |session result|'s [=error code=], and
+      |session id|, and return.
+
+   1. Let |session| be |session result|'s data.
+
+   1. If |session| is not null and not in [=active sessions=] then return.
 
    1. Run the following steps in parallel:
 
@@ -1256,25 +1286,30 @@ To <dfn>handle an incoming message</dfn> given a [=WebSocket connection=]
         |matched|["<code>params</code>"]
 
     1. If |result| is an [=error=], then [=send an error response=] given
-       |connection|, |command id|, and |result|'s [=error code=], and finally
-       return.
+       |connection|, |command id|, |result|'s [=error code=], and |session id|,
+       and finally return.
 
     1. Let |value| be |result|'s data.
 
     1. Assert: |value| matches the definition for the [=result type=]
        corresponding to the command with [=command name=] |method|.
 
-    1. If |method| is "<code>session.new</code>", let |session| be the entry in
-       the list of [=active sessions=] whose [=session ID=] is equal to the
-       "<code>sessionId</code>" property of |value|, [=set/append=]
-       |connection| to |session|'s [=session WebSocket connections=], and
-       remove |connection| from the [=WebSocket connections not associated with
-       a session=].
+    1. If |method| is "<code>session.new</code>":
+
+       1. Let |new session| be the entry in the list of [=active sessions=]
+          whose [=session ID=] is equal to the "<code>sessionId</code>"
+          property of |value|.
+
+       1. [=set/Append=] |connection| to |new session|'s [=session WebSocket
+          connections=].
 
     1. Let |response| be a new [=/map=] matching the <code>CommandResponse</code>
        production in the {^local end definition^} with the <code>id</code>
        field set to |command id| and the <code>value</code> field set to
        |value|.
+
+    1. If |session id| is not null, set |response|["<code>sessionId</code>"] to
+       |session id|.
 
     1. Let |serialized| be the result of [=serialize an infra value to JSON
        bytes=] given |response|.
@@ -1297,6 +1332,54 @@ To <dfn>handle an incoming message</dfn> given a [=WebSocket connection=]
 
    1. [=Send an error response=] given |connection|, |command id|, and
       |error code|.
+
+</div>
+
+<div algorithm>
+
+To <dfn>get the session for a command</dfn> given a [=WebSocket connection=]
+|connection|, a [=command=] |command|, and |session id|:
+
+1. If |command| is a [=static command=]:
+
+   1. If |session id| is not null, return [=error=] with [=error code=]
+      [=invalid argument=].
+
+   1. If |connection| is in [=BiDi-only connections=], return [=success=] with
+      data null.
+
+   1. [=Assert=]: The [=sessions associated with a connection=] |connection|
+      has [=list/size=] 1.
+
+   1. Return [=success=] with data the [=BiDi session=] [=associated with
+      connection=] |connection|.
+
+1. If |session id| is not null:
+
+   1. For each |session| in the [=sessions associated with a connection=]
+      |connection|:
+
+      1. If |session|'s [=session ID=] is |session id| and |session| is in
+         [=active sessions=], return [=success=] with data |session|.
+
+   1. Return [=error=] with [=error code=] [=invalid session id=].
+
+   Note: A <code>sessionId</code> field can only select a session that is
+   associated with the connection on which the command was received.
+
+1. Let |sessions| be the [=sessions associated with a connection=]
+   |connection|.
+
+1. If |sessions|'s [=list/size=] is greater than 1, return [=error=] with
+   [=error code=] [=invalid argument=].
+
+   Note: A command needs a <code>sessionId</code> field if the connection is
+   associated with more than one session.
+
+1. If |sessions|'s [=list/size=] is 1 and |sessions|[0] is in
+   [=active sessions=], return [=success=] with data |sessions|[0].
+
+1. Return [=error=] with [=error code=] [=invalid session id=].
 
 </div>
 
@@ -1398,10 +1481,17 @@ To <dfn>get valid top-level traversables by ids</dfn> given a [=/list=] of conte
 
 <div algorithm> To <dfn export>emit an event</dfn> given |session|, and |body|:
 
-1. [=Assert=]: |body| matches the <code>Event</code> production.
+1. Let |event| be a [=map/clone=] of |body|.
+
+   Note: The same |body| can be used to emit the event for more than one
+   session.
+
+1. Set |event|["<code>sessionId</code>"] to |session|'s [=session ID=].
+
+1. [=Assert=]: |event| matches the <code>Event</code> production.
 
 1. Let |serialized| be the result of [=serialize an infra value to JSON
-   bytes=] given |body|.
+   bytes=] given |event|.
 
 1. [=list/For each=] |connection| in |session|'s [=session WebSocket connections=]:
 
@@ -1411,7 +1501,8 @@ To <dfn>get valid top-level traversables by ids</dfn> given a [=/list=] of conte
 
 <div algorithm>
 To <dfn>send an error response</dfn> given a [=WebSocket connection=]
-|connection|, |command id|, and |error code|:
+|connection|, |command id|, |error code|, and an optional |session id| (default
+null):
 
 1. Let |error data| be a new [=/map=] matching the <code>ErrorResponse</code>
    production in the {^local end definition^}, with the <code>id</code> field
@@ -1421,6 +1512,9 @@ To <dfn>send an error response</dfn> given a [=WebSocket connection=]
    <code>stacktrace</code> field optionally set to an implementation-defined
    string containing a stack trace report of the active stack frames at the
    time when the error occurred.
+
+1. If |session id| is not null, set |error data|["<code>sessionId</code>"] to
+   |session id|.
 
 1. Let |response| be the result of [=serialize an infra value to JSON bytes=]
    given |error data|.
@@ -1438,16 +1532,14 @@ To <dfn>send an error response</dfn> given a [=WebSocket connection=]
 To <dfn>handle a connection closing</dfn> given a [=WebSocket connection=]
 |connection|:
 
-1. If there is a [=BiDi session=] [=associated with connection=] |connection|:
-
-  1. Let |session| be the [=BiDi session=] [=associated with connection=]
-     |connection|.
+1. For each |session| in the [=sessions associated with a connection=]
+   |connection|:
 
   1. Remove |connection| from |session|'s [=session WebSocket
      connections=].
 
-1. Otherwise, if [=WebSocket connections not associated with a session=]
-   [=list/contains=] |connection|, [=list/remove=] |connection| from that set.
+1. If [=BiDi-only connections=] [=list/contains=] |connection|, [=list/remove=]
+   |connection| from that set.
 
 Note: This does not end any [=/session=].
 
@@ -1460,8 +1552,16 @@ the listener if it wants.
 
 To <dfn>close the WebSocket connections</dfn> given |session|:
 
-1. For each |connection| in |session|'s [=session WebSocket
-   connections=]:
+1. For each |connection| in a [=set/clone=] of |session|'s [=session
+   WebSocket connections=]:
+
+  1. Remove |connection| from |session|'s [=session WebSocket connections=].
+
+  1. If the [=sessions associated with a connection=] |connection| is not
+     [=list/empty=], [=continue=].
+
+     Note: The connection stays open while another session uses it. The
+     connection closes when its last session is cleaned up.
 
   1. [=Start the WebSocket closing handshake=] with |connection|.
 
@@ -2127,6 +2227,11 @@ The <dfn export for=commands>session.new</dfn> command allows creating a new
 
 Note: A session created this way will not be accessible via HTTP.
 
+Note: A [=local end=] can send this command more than once on a connection, to
+create more than one session on that connection. While the connection is
+associated with more than one session, the [=local end=] adds the
+<code>sessionId</code> field to each command that is not a [=static command=].
+
 This is a [=static command=].
 
 <dl>
@@ -2191,6 +2296,12 @@ The [=remote end steps=] given |session| and |command parameters| are:
 
 The <dfn export for=commands>session.end</dfn> command ends the current
 [=/session=].
+
+Note: The current session is the session that the <code>sessionId</code> field
+of the command identifies. If the field is absent, the current session is the
+one session associated with the connection. The command does not end other
+sessions on the same connection. The connection closes when its last session
+ends.
 
 <dl>
    <dt>Command Type</dt>
