@@ -5352,8 +5352,6 @@ TODO: Move it as a hook in the html spec instead.
       1. [=Set device pixel ratio override=] with |navigable| and [=viewport overrides map=][|user context|]'s
          [=viewport-configuration/devicePixelRatio=].
 
-1. [=Update safe area insets override=] for |navigable|.
-
 1. [=Update scrollbar type override=] for |navigable|.
 
 1. [=Update text layout mode override=] for |navigable|.
@@ -7133,14 +7131,14 @@ safe area insets on the given top-level traversables, user contexts or globally.
       }
 
       emulation.SafeAreaInsets = {
-        ? top: js-uint,
-        ? right: js-uint,
-        ? bottom: js-uint,
-        ? left: js-uint,
-        ? maxTop: js-uint,
-        ? maxRight: js-uint,
-        ? maxBottom: js-uint,
-        ? maxLeft: js-uint,
+        ? top: (float .ge 0.0),
+        ? right: (float .ge 0.0),
+        ? bottom: (float .ge 0.0),
+        ? left: (float .ge 0.0),
+        ? maxTop: (float .ge 0.0),
+        ? maxRight: (float .ge 0.0),
+        ? maxBottom: (float .ge 0.0),
+        ? maxLeft: (float .ge 0.0),
       }
     </pre>
    </dd>
@@ -7152,35 +7150,25 @@ safe area insets on the given top-level traversables, user contexts or globally.
    </dd>
 </dl>
 
-A [=remote end=] has a <dfn>safe area insets override configuration</dfn>, which is
+A [=remote end=] has a <dfn>safe area insets override configuration</dfn>, which is a
 [=WebDriver configuration=] with [=WebDriver configuration/associated type=] [=/map=].
 
 <div algorithm>
-To <dfn>update safe area insets override</dfn> for [=/navigable=] |navigable|:
+To get <dfn export>WebDriver BiDi environment variable value</dfn> for [=/Document=] |document| and
+[=CSS/environment variable=] name |name|:
+
+1. Let |navigable| be |document|'s [=/node navigable=].
+
+1. If |navigable| is null, return null.
 
 1. Let |safe area insets override| be the result of [=get WebDriver configuration value=] of
    [=safe area insets override configuration=] for |navigable|.
 
-1. Let |document| be |navigable|'s [=active document=].
+1. If |safe area insets override| is not [=WebDriver configuration/unset=] and
+   |safe area insets override| [=map/contains=] |name|, return
+   |safe area insets override|[|name|].
 
-1. Let |environment variables map| be the following [=/map=]:
-   * "<code>top</code>" : <a value for="env()">safe-area-inset-top</a>
-   * "<code>right</code>" : <a value for="env()">safe-area-inset-right</a>
-   * "<code>bottom</code>" : <a value for="env()">safe-area-inset-bottom</a>
-   * "<code>left</code>" : <a value for="env()">safe-area-inset-left</a>
-   * "<code>maxTop</code>" : <a value for="env()">safe-area-max-inset-top</a>
-   * "<code>maxRight</code>" : <a value for="env()">safe-area-max-inset-right</a>
-   * "<code>maxBottom</code>" : <a value for="env()">safe-area-max-inset-bottom</a>
-   * "<code>maxLeft</code>" : <a value for="env()">safe-area-max-inset-left</a>
-
-1. [=map/For each=] |key| → |environment variable| of |environment variables map|:
-
-   1. If |safe area insets override| is not [=WebDriver configuration/unset=] and
-      |safe area insets override| [=map/contains=] |key|, set the [=CSS/environment variable=]
-      |environment variable| of |document| to |safe area insets override|[|key|] in CSS pixels.
-
-   1. Otherwise, set the [=CSS/environment variable=] |environment variable| of |document| to its
-      [=implementation-defined=] default.
+1. Return null.
 
 </div>
 
@@ -7188,20 +7176,48 @@ To <dfn>update safe area insets override</dfn> for [=/navigable=] |navigable|:
 
 The [=remote end steps=] given |command parameters| are:
 
-1. Let |safe area insets override| be |command parameters|["<code>safeAreaInsets</code>"].
+1. Let |safe area insets| be |command parameters|["<code>safeAreaInsets</code>"].
 
-1. If |safe area insets override| is null, set |safe area insets override| to
-   [=WebDriver configuration/unset=].
+1. Let |safe area insets override| be [=WebDriver configuration/unset=].
 
-1. If |safe area insets override| is not [=WebDriver configuration/unset=] and the implementation does not
-   support setting |safe area insets override|, then return [=error=] with [=error code=] [=unsupported operation=].
+1. If |safe area insets| is not null:
 
-1. Let |affected navigables| be the result of [=trying=] to [=store WebDriver configuration=]
-   [=safe area insets override configuration=] |safe area insets override| for |command parameters|.
+   1. Let |inset pairs| be the following [=/map=]:
+      * "<code>top</code>" : "<code>maxTop</code>"
+      * "<code>right</code>" : "<code>maxRight</code>"
+      * "<code>bottom</code>" : "<code>maxBottom</code>"
+      * "<code>left</code>" : "<code>maxLeft</code>"
 
-1. For each |navigable| of |affected navigables|:
+   1. [=map/For each=] |dynamic key| → |max key| of |inset pairs|:
 
-   1. [=Update safe area insets override=] for |navigable|.
+      1. If |safe area insets| [=map/contains=] |dynamic key| and
+         |safe area insets| [=map/contains=] |max key| and
+         |safe area insets|[|dynamic key|] is greater than |safe area insets|[|max key|],
+         return [=error=] with [=error code=] [=invalid argument=].
+
+   1. If the implementation does not support setting |safe area insets|, return [=error=] with
+      [=error code=] [=unsupported operation=].
+
+   1. Set |safe area insets override| to a new [=/map=].
+
+   1. Let |environment variables map| be the following [=/map=]:
+      * "<code>top</code>" : <a value for="env()">safe-area-inset-top</a>
+      * "<code>right</code>" : <a value for="env()">safe-area-inset-right</a>
+      * "<code>bottom</code>" : <a value for="env()">safe-area-inset-bottom</a>
+      * "<code>left</code>" : <a value for="env()">safe-area-inset-left</a>
+      * "<code>maxTop</code>" : <a value for="env()">safe-area-max-inset-top</a>
+      * "<code>maxRight</code>" : <a value for="env()">safe-area-max-inset-right</a>
+      * "<code>maxBottom</code>" : <a value for="env()">safe-area-max-inset-bottom</a>
+      * "<code>maxLeft</code>" : <a value for="env()">safe-area-max-inset-left</a>
+
+   1. [=map/For each=] |key| → |environment variable| of |environment variables map|:
+
+      1. If |safe area insets| [=map/contains=] |key|, [=map/set=]
+         |safe area insets override|[|environment variable|] to |safe area insets|[|key|] in
+         [=CSS pixel|CSS pixels=].
+
+1. [=Try=] to [=store WebDriver configuration=] [=safe area insets override configuration=]
+   |safe area insets override| for |command parameters|.
 
 1. Return [=success=] with data null.
 
@@ -15720,6 +15736,32 @@ If [=WebDriver BiDi viewport meta state=] given the `viewport` meta element's
 [=node document=] is true, the user agent MUST use the `viewport` meta element.
 
 Otherwise, the user agent MAY use the `viewport` meta element.
+
+### Substituting Environment Variables ### {#patches-substitute-an-env}
+
+Issue: Move this patch to [[!CSS-ENV-1]].
+
+The [=substitute an env()=] algorithm in [[!CSS-ENV-1]] is modified to support WebDriver BiDi
+overrides. Replace step 1 with:
+
+<div algorithm="substitute an env() patch">
+
+1. If the name provided by the first argument of the <a function spec="css-env-1">env()</a>
+   function is a recognized [=CSS/environment variable=] name, the number of supplied integers
+   matches the number of dimensions of the [=CSS/environment variable=] referenced by that name,
+   and values of the indices correspond to a known sub-value:
+
+   1. Let |override| be the result of getting [=WebDriver BiDi environment variable value=] for
+      the associated [=/Document=] and the name provided by the first argument of the
+      <a function spec="css-env-1">env()</a> function.
+
+   1. If |override| is not null, replace the <a function spec="css-env-1">env()</a> function by
+      |override|.
+
+   1. Otherwise, replace the <a function spec="css-env-1">env()</a> function by the value of the
+      named [=CSS/environment variable=].
+
+</div>
 
 # Appendices # {#appendices}
 
