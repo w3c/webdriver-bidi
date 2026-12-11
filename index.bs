@@ -7131,10 +7131,10 @@ safe area insets on the given top-level traversables, user contexts or globally.
       }
 
       emulation.SafeAreaInsets = {
-        ? top: (float .ge 0.0),
-        ? right: (float .ge 0.0),
-        ? bottom: (float .ge 0.0),
-        ? left: (float .ge 0.0),
+        ? top: (float .ge 0.0) .default 0.0,
+        ? right: (float .ge 0.0) .default 0.0,
+        ? bottom: (float .ge 0.0) .default 0.0,
+        ? left: (float .ge 0.0) .default 0.0,
         ? maxTop: (float .ge 0.0),
         ? maxRight: (float .ge 0.0),
         ? maxBottom: (float .ge 0.0),
@@ -7182,39 +7182,33 @@ The [=remote end steps=] given |command parameters| are:
 
 1. If |safe area insets| is not null:
 
-   1. Let |inset pairs| be the following [=/map=]:
-      * "<code>top</code>" : "<code>maxTop</code>"
-      * "<code>right</code>" : "<code>maxRight</code>"
-      * "<code>bottom</code>" : "<code>maxBottom</code>"
-      * "<code>left</code>" : "<code>maxLeft</code>"
-
-   1. [=map/For each=] |dynamic key| → |max key| of |inset pairs|:
-
-      1. If |safe area insets| [=map/contains=] |dynamic key| and
-         |safe area insets| [=map/contains=] |max key| and
-         |safe area insets|[|dynamic key|] is greater than |safe area insets|[|max key|],
-         return [=error=] with [=error code=] [=invalid argument=].
-
-   1. If the implementation does not support setting |safe area insets|, return [=error=] with
-      [=error code=] [=unsupported operation=].
-
    1. Set |safe area insets override| to a new [=/map=].
 
-   1. Let |environment variables map| be the following [=/map=]:
-      * "<code>top</code>" : <a value for="env()">safe-area-inset-top</a>
-      * "<code>right</code>" : <a value for="env()">safe-area-inset-right</a>
-      * "<code>bottom</code>" : <a value for="env()">safe-area-inset-bottom</a>
-      * "<code>left</code>" : <a value for="env()">safe-area-inset-left</a>
-      * "<code>maxTop</code>" : <a value for="env()">safe-area-max-inset-top</a>
-      * "<code>maxRight</code>" : <a value for="env()">safe-area-max-inset-right</a>
-      * "<code>maxBottom</code>" : <a value for="env()">safe-area-max-inset-bottom</a>
-      * "<code>maxLeft</code>" : <a value for="env()">safe-area-max-inset-left</a>
+   1. Let |sides| be the following [=/list=] of [=tuple|tuples=]:
+      * ("<code>top</code>", "<code>maxTop</code>", <a value for="env()">safe-area-inset-top</a>, <a value for="env()">safe-area-max-inset-top</a>)
+      * ("<code>right</code>", "<code>maxRight</code>", <a value for="env()">safe-area-inset-right</a>, <a value for="env()">safe-area-max-inset-right</a>)
+      * ("<code>bottom</code>", "<code>maxBottom</code>", <a value for="env()">safe-area-inset-bottom</a>, <a value for="env()">safe-area-max-inset-bottom</a>)
+      * ("<code>left</code>", "<code>maxLeft</code>", <a value for="env()">safe-area-inset-left</a>, <a value for="env()">safe-area-max-inset-left</a>)
 
-   1. [=map/For each=] |key| → |environment variable| of |environment variables map|:
+   1. [=list/For each=] (|dynamic key|, |max key|, |dynamic variable|, |max variable|) of |sides|:
 
-      1. If |safe area insets| [=map/contains=] |key|, [=map/set=]
-         |safe area insets override|[|environment variable|] to |safe area insets|[|key|] in
+      1. Let |dynamic value| be |safe area insets|[|dynamic key|] if |safe area insets|
+         [=map/contains=] |dynamic key|, or 0.0 otherwise.
+
+      1. Let |max value| be |safe area insets|[|max key|] if |safe area insets| [=map/contains=]
+         |max key|, or |dynamic value| otherwise.
+
+      1. If |dynamic value| is greater than |max value|, return [=error=] with [=error code=]
+         [=invalid argument=].
+
+      1. [=map/Set=] |safe area insets override|[|dynamic variable|] to |dynamic value| in
          [=CSS pixel|CSS pixels=].
+
+      1. [=map/Set=] |safe area insets override|[|max variable|] to |max value| in
+         [=CSS pixel|CSS pixels=].
+
+   1. If the implementation does not support setting |safe area insets override|, return [=error=]
+      with [=error code=] [=unsupported operation=].
 
 1. [=Try=] to [=store WebDriver configuration=] [=safe area insets override configuration=]
    |safe area insets override| for |command parameters|.
