@@ -6532,6 +6532,7 @@ EmulationCommand = (
   emulation.SetLocaleOverride //
   emulation.SetMediaFeaturesOverride //
   emulation.SetNetworkConditions //
+  emulation.SetSafeAreaInsetsOverride //
   emulation.SetScreenOrientationOverride //
   emulation.SetScreenSettingsOverride //
   emulation.SetScriptingEnabled //
@@ -6551,6 +6552,7 @@ EmulationResult = (
   emulation.SetGeolocationOverrideResult /
   emulation.SetLocaleOverrideResult /
   emulation.SetMediaFeaturesOverrideResult /
+  emulation.SetSafeAreaInsetsOverrideResult /
   emulation.SetScreenOrientationOverrideResult /
   emulation.SetScriptingEnabledResult /
   emulation.SetScrollbarTypeOverrideResult /
@@ -7106,6 +7108,115 @@ The [=remote end steps=] with |command parameters| and |session| are:
 1. Return [=success=] with data null.
 
 </div>
+
+
+#### The emulation.setSafeAreaInsetsOverride Command #### {#command-emulation-setSafeAreaInsetsOverride}
+
+The <dfn export for=commands>emulation.setSafeAreaInsetsOverride</dfn> command modifies
+safe area insets on the given top-level traversables, user contexts or globally.
+
+<dl>
+   <dt>Command Type</dt>
+   <dd>
+    <pre class="cddl" data-cddl-module="remote-cddl">
+      emulation.SetSafeAreaInsetsOverride = (
+        method: "emulation.setSafeAreaInsetsOverride",
+        params: emulation.SetSafeAreaInsetsOverrideParameters
+      )
+
+      emulation.SetSafeAreaInsetsOverrideParameters = {
+        safeAreaInsets: emulation.SafeAreaInsets / null,
+        ? contexts: [+browsingContext.BrowsingContext],
+        ? userContexts: [+browser.UserContext],
+      }
+
+      emulation.SafeAreaInsets = {
+        ? top: (float .ge 0.0) .default 0.0,
+        ? right: (float .ge 0.0) .default 0.0,
+        ? bottom: (float .ge 0.0) .default 0.0,
+        ? left: (float .ge 0.0) .default 0.0,
+        ? maxTop: (float .ge 0.0),
+        ? maxRight: (float .ge 0.0),
+        ? maxBottom: (float .ge 0.0),
+        ? maxLeft: (float .ge 0.0),
+      }
+    </pre>
+   </dd>
+   <dt>Return Type</dt>
+   <dd>
+      <pre class="cddl" data-cddl-module="local-cddl">
+      emulation.SetSafeAreaInsetsOverrideResult = EmptyResult
+      </pre>
+   </dd>
+</dl>
+
+A [=remote end=] has a <dfn>safe area insets override configuration</dfn>, which is a
+[=WebDriver configuration=] with [=WebDriver configuration/associated type=] [=/map=].
+
+<div algorithm>
+To get <dfn export>WebDriver BiDi environment variable value</dfn> for [=/Document=] |document| and
+[=CSS/environment variable=] name |name|:
+
+1. Let |navigable| be |document|'s [=/node navigable=].
+
+1. If |navigable| is null, return null.
+
+1. Let |safe area insets override| be the result of [=get WebDriver configuration value=] of
+   [=safe area insets override configuration=] for |navigable|.
+
+1. If |safe area insets override| is not [=WebDriver configuration/unset=] and
+   |safe area insets override| [=map/contains=] |name|, return
+   |safe area insets override|[|name|].
+
+1. Return null.
+
+</div>
+
+<div algorithm="remote end steps for emulation.setSafeAreaInsetsOverride">
+
+The [=remote end steps=] given |command parameters| are:
+
+1. Let |safe area insets| be |command parameters|["<code>safeAreaInsets</code>"].
+
+1. Let |safe area insets override| be [=WebDriver configuration/unset=].
+
+1. If |safe area insets| is not null:
+
+   1. Set |safe area insets override| to a new [=/map=].
+
+   1. Let |sides| be the following [=/list=] of [=tuple|tuples=]:
+      * ("<code>top</code>", "<code>maxTop</code>", <a value for="env()">safe-area-inset-top</a>, <a value for="env()">safe-area-max-inset-top</a>)
+      * ("<code>right</code>", "<code>maxRight</code>", <a value for="env()">safe-area-inset-right</a>, <a value for="env()">safe-area-max-inset-right</a>)
+      * ("<code>bottom</code>", "<code>maxBottom</code>", <a value for="env()">safe-area-inset-bottom</a>, <a value for="env()">safe-area-max-inset-bottom</a>)
+      * ("<code>left</code>", "<code>maxLeft</code>", <a value for="env()">safe-area-inset-left</a>, <a value for="env()">safe-area-max-inset-left</a>)
+
+   1. [=list/For each=] (|dynamic key|, |max key|, |dynamic variable|, |max variable|) of |sides|:
+
+      1. Let |dynamic value| be |safe area insets|[|dynamic key|] if |safe area insets|
+         [=map/contains=] |dynamic key|, or 0.0 otherwise.
+
+      1. Let |max value| be |safe area insets|[|max key|] if |safe area insets| [=map/contains=]
+         |max key|, or |dynamic value| otherwise.
+
+      1. If |dynamic value| is greater than |max value|, return [=error=] with [=error code=]
+         [=invalid argument=].
+
+      1. [=map/Set=] |safe area insets override|[|dynamic variable|] to |dynamic value| in
+         [=CSS pixel|CSS pixels=].
+
+      1. [=map/Set=] |safe area insets override|[|max variable|] to |max value| in
+         [=CSS pixel|CSS pixels=].
+
+   1. If the implementation does not support setting |safe area insets override|, return [=error=]
+      with [=error code=] [=unsupported operation=].
+
+1. [=Try=] to [=store WebDriver configuration=] [=safe area insets override configuration=]
+   |safe area insets override| for |command parameters|.
+
+1. Return [=success=] with data null.
+
+</div>
+
 
 #### The emulation.setScreenSettingsOverride Command ####  {#command-emulation-setScreenSettingsOverride}
 
@@ -15619,6 +15730,27 @@ If [=WebDriver BiDi viewport meta state=] given the `viewport` meta element's
 [=node document=] is true, the user agent MUST use the `viewport` meta element.
 
 Otherwise, the user agent MAY use the `viewport` meta element.
+
+### Substituting Environment Variables ### {#patches-substitute-an-env}
+
+Issue: Move this patch to [[!CSS-ENV-1]].
+
+In step 1 of the [=substitute an env()=] algorithm in [[!CSS-ENV-1]], replace
+"replace the <a function spec="css-env-1">env()</a> function by the value of the named
+[=CSS/environment variable=]" with:
+
+<div algorithm="substitute an env() patch">
+
+1. Let |override| be the result of getting [=WebDriver BiDi environment variable value=] for the
+   associated [=/Document=] and the [=CSS/environment variable=] name.
+
+1. If |override| is not null, replace the <a function spec="css-env-1">env()</a> function by
+   |override|.
+
+1. Otherwise, replace the <a function spec="css-env-1">env()</a> function by the value of the
+   named [=CSS/environment variable=].
+
+</div>
 
 # Appendices # {#appendices}
 
