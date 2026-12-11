@@ -4953,12 +4953,23 @@ The [=remote end steps=] with <var ignore>session</var> and |command parameters|
 1. If |url record| is failure, return [=error=] with [=error code=] [=invalid
    argument=].
 
+1. If |url record|'s [=url/scheme=] is "<code>javascript</code>", return
+   [=error=] with [=error code=] [=invalid argument=].
+
 1. Let |request| be a new [=/request=] whose URL is |url record|.
 
 1. Return the result of [=await a navigation=] with |navigable|, |request| and
    |wait condition|.
 
 </div>
+
+Note: <code>javascript:</code> URLs are rejected because a navigation
+initiated by a [=remote end=] has no source document, so [[HTML]] uses the
+origin of the navigable's [=active document=] as the initiator. The script
+would therefore run with the origin of the current page, and whether the
+document gets replaced depends on the script's return value, which a
+[=remote end=] cannot determine up front. Script can still be run explicitly
+with [=commands/script.evaluate=] or [=commands/script.callFunction=].
 
 #### The browsingContext.print Command ####  {#command-browsingContext-print}
 
