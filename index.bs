@@ -5446,9 +5446,10 @@ TODO: Move it as a hook in the html spec instead.
 
    1. [=Update emulated forced colors theme=] for |navigable|.
 
-   1. If [=screen orientation overrides map=] [=map/contains=] |user context|,
-      [=set emulated screen orientation=] with |navigable| and
-      [=screen orientation overrides map=][|user context|].
+   1. If [=screen orientation overrides=]'s [=screen orientation overrides/user contexts=]
+      [=map/contains=] |user context|, [=set emulated screen orientation=] with |navigable| and
+      [=screen orientation overrides=]'s
+      [=screen orientation overrides/user contexts=][|user context|].
 
 1. If [=viewport overrides map=] [=map/contains=] |user context|:
 
@@ -6692,8 +6693,12 @@ A <dfn>screen orientation override</dfn> is a [=struct=] with:
 * [=struct/item=] named <dfn attribute for="screen orientation override">natural</dfn> which is a string;
 * [=struct/item=] named <dfn attribute for="screen orientation override">type</dfn> which is a string;
 
-A [=remote end=] has a <dfn>screen orientation overrides map</dfn> which is a weak
-map between [=user context|user contexts=] and [=screen orientation override=].
+A [=remote end=] has <dfn>screen orientation overrides</dfn>, which is a [=struct=] with:
+
+* [=struct/item=] named <dfn for="screen orientation overrides">user contexts</dfn>, which is a weak
+  map between [=user context|user contexts=] and [=screen orientation override=], initially empty;
+* [=struct/item=] named <dfn for="screen orientation overrides">navigables</dfn>, which is a weak
+  map between [=/navigables=] and [=screen orientation override=], initially empty.
 
 ### Commands ### {#module-emulation-commands}
 #### The emulation.setForcedColorsModeThemeOverride Command ####  {#command-emulation-setForcedColorsModeThemeOverride}
@@ -7403,13 +7408,36 @@ The [=remote end steps=] with |command parameters| are:
 1. Let |emulated screen orientation| be
    |command parameters|["<code>screenOrientation</code>"].
 
-1. Let |navigables| be a [=/set=].
-
 1. If the <code>contexts</code> field of |command parameters| is present:
 
    1. Let |navigables| be the result of [=trying=] to
       [=get valid top-level traversables by ids=] with
       |command parameters|["<code>contexts</code>"].
+
+   1. For each |navigable| of |navigables|:
+
+      1. Let |user context| be |navigable|'s [=associated user context=].
+
+      1. If |emulated screen orientation| is null:
+
+         1. [=map/Remove=] |navigable| from [=screen orientation overrides=]'s
+            [=screen orientation overrides/navigables=].
+
+         1. If [=screen orientation overrides=]'s [=screen orientation overrides/user contexts=]
+            [=map/contains=] |user context|, [=set emulated screen orientation=] with |navigable|
+            and [=screen orientation overrides=]'s
+            [=screen orientation overrides/user contexts=][|user context|].
+
+         1. Otherwise, [=set emulated screen orientation=] with |navigable| and null.
+
+      1. Otherwise:
+
+         1. [=map/Set=] [=screen orientation overrides=]'s
+            [=screen orientation overrides/navigables=][|navigable|] to
+            |emulated screen orientation|.
+
+         1. [=Set emulated screen orientation=] with |navigable| and
+            |emulated screen orientation|.
 
 1. Otherwise, if the <code>userContexts</code> field of |command parameters| is
    present:
@@ -7420,27 +7448,19 @@ The [=remote end steps=] with |command parameters| are:
    1. For each |user context| of |user contexts|:
 
       1. If |emulated screen orientation| is null, [=map/remove=] |user context| from
-         [=screen orientation overrides map=].
+         [=screen orientation overrides=]'s [=screen orientation overrides/user contexts=].
 
-      1. Otherwise, [=map/set=] [=screen orientation overrides map=][|user context|] to
+      1. Otherwise, [=map/set=] [=screen orientation overrides=]'s
+         [=screen orientation overrides/user contexts=][|user context|] to
          |emulated screen orientation|.
 
       1. [=list/For each=] |top-level traversable| of the list of all
          [=/top-level traversables=] whose [=associated user context=] is
          |user context|:
 
-         1. [=list/Append=] |top-level traversable| to |navigables|.
-
-1. For each |navigable| of |navigables|:
-
-   1. Let |user context| be |navigable|'s [=associated user context=].
-
-   1. If |emulated screen orientation| is null and [=screen orientation overrides map=]
-      [=map/contains=] |user context|, [=set emulated screen orientation=] with |navigable| and
-      [=screen orientation overrides map=][|user context|].
-
-   1. Otherwise, [=set emulated screen orientation=] with |navigable| and
-      |emulated screen orientation|.
+         1. If [=screen orientation overrides=]'s [=screen orientation overrides/navigables=]
+            doesn't [=map/contain=] |top-level traversable|, [=set emulated screen orientation=]
+            with |top-level traversable| and |emulated screen orientation|.
 
 1. Return [=success=] with data null.
 
