@@ -292,6 +292,7 @@ spec: CSSOM-VIEW; urlPrefix: https://drafts.csswg.org/cssom-view/
   type: dfn
     text: CSS pixel; url: #dom-window-devicepixelratio
     text: evaluate media queries and report changes; url: #evaluate-media-queries-and-report-changes
+    text: find elements at a point; url: #find-elements-at-a-point
     text: scroll height; url: #dom-element-scrollheight
     text: scroll width; url: #dom-element-scrollwidth
     text: visual viewport page left; url: #dom-visualviewport-pageleft
@@ -305,6 +306,7 @@ spec: DOM; urlPrefix: https://dom.spec.whatwg.org/
     text: evaluate; url: #dom-xpathevaluatorbase-evaluate
     text: nodes; url: #concept-node
     text: ORDERED_NODE_SNAPSHOT_TYPE; url: #dom-xpathresult-ordered_node_snapshot_type
+    text: shadow-including inclusive descendant; url: #concept-shadow-including-inclusive-descendant
     text: snapshotItem; url: #dom-xpathresult-snapshotitem
 spec: FULLSCREEN; urlPrefix: https://fullscreen.spec.whatwg.org/
   type: dfn
@@ -3756,6 +3758,7 @@ browsingContext.Locator = (
    browsingContext.CssLocator /
    browsingContext.ContextLocator /
    browsingContext.InnerTextLocator /
+   browsingContext.PointLocator /
    browsingContext.XPathLocator
 )
 
@@ -3785,6 +3788,14 @@ browsingContext.InnerTextLocator = {
    ? ignoreCase: bool
    ? matchType: "full" / "partial",
    ? maxDepth: js-uint,
+}
+
+browsingContext.PointLocator = {
+   type: "point",
+   value: {
+     x: float,
+     y: float,
+   }
 }
 
 browsingContext.XPathLocator = {
@@ -4858,6 +4869,37 @@ To <dfn>collect nodes using accessibility attributes</dfn> with given |context n
 
 </div>
 
+<div algorithm="locate nodes using point">
+To <dfn>locate nodes using point</dfn> with given |navigable|, |context nodes|, |x|, |y|, and
+|maximum returned node count|:
+
+1. If |x| is not [=finite=] or |y| is not [=finite=], return [=error=] with [=error code=]
+   [=invalid argument=].
+
+1. Let |document| be |navigable|'s [=active document=].
+
+1. Let |elements| be the result of [=find elements at a point|finding elements at a point=] given
+   |document|, |x|, |y|, and true.
+
+1. Let |returned nodes| be an empty [=/list=].
+
+1. For each |element| of |elements|:
+
+   1. If |element|'s [=node document=] is not |document|, then [=continue=].
+
+   1. If there is no |context node| in |context nodes| such that |element| is a
+      [=shadow-including inclusive descendant=] of |context node|, then [=continue=].
+
+   1. If |returned nodes| does not [=list/contain=] |element|,
+      [=list/append=] |element| to |returned nodes|.
+
+   1. If |maximum returned node count| is not null and |returned nodes|'s [=list/size=]
+      equals |maximum returned node count|, return [=success=] with data |returned nodes|.
+
+1. Return [=success=] with data |returned nodes|.
+
+</div>
+
 <div algorithm="locate nodes using accessibility attributes">
 To <dfn>locate nodes using accessibility attributes</dfn> with given |context nodes|, |selector|, and
 |maximum returned node count|:
@@ -4957,6 +4999,17 @@ The [=remote end steps=] with |session| and |command parameters| are:
          1. Let |result nodes| be the result of [=trying=] to
             [=locate nodes using accessibility attributes=] given |context nodes|,
             |selector|, and |maximum returned node count|.
+
+      <dt>|type| is the string "<code>point</code>"
+      <dd>
+         1. Let |value| be |locator|["<code>value</code>"].
+
+         1. Let |x| be |value|["<code>x</code>"].
+
+         1. Let |y| be |value|["<code>y</code>"].
+
+         1. Let |result nodes| be the result of [=trying=] to [=locate nodes using point=]
+            given |navigable|, |context nodes|, |x|, |y|, and |maximum returned node count|.
 
       <dt>|type| is the string "<code>context</code>"
       <dd>
