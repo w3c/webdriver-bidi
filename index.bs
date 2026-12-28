@@ -6646,6 +6646,7 @@ relating to emulation of browser APIs.
 
 <pre class="cddl" data-cddl-module="remote-cddl">
 EmulationCommand = (
+  emulation.SetFocusOverride //
   emulation.SetForcedColorsModeThemeOverride //
   emulation.SetGeolocationOverride //
   emulation.SetLocaleOverride //
@@ -6666,6 +6667,7 @@ EmulationCommand = (
 
 <pre class="cddl" data-cddl-module="local-cddl">
 EmulationResult = (
+  emulation.SetFocusOverrideResult /
   emulation.SetForcedColorsModeThemeOverrideResult /
   emulation.SetGeolocationOverrideResult /
   emulation.SetLocaleOverrideResult /
@@ -6706,6 +6708,72 @@ A [=remote end=] has a <dfn>screen orientation overrides map</dfn> which is a we
 map between [=user context|user contexts=] and [=screen orientation override=].
 
 ### Commands ### {#module-emulation-commands}
+#### The emulation.setFocusOverride Command ####  {#command-emulation-setFocusOverride}
+
+The <dfn export for=commands>emulation.setFocusOverride</dfn> command emulates
+the [=top-level traversable/system focus=] state on top-level traversables.
+
+Note: Because [=top-level traversable/system focus=] applies to a
+[=/top-level traversable=] and its [=descendant navigables=], setting a focus
+override on a top-level traversable also applies to its sub-contexts (such as
+iframes).
+
+<dl>
+   <dt>Command Type</dt>
+   <dd>
+    <pre class="cddl" data-cddl-module="remote-cddl">
+      emulation.SetFocusOverride = (
+        method: "emulation.setFocusOverride",
+        params: emulation.SetFocusOverrideParameters
+      )
+
+      emulation.SetFocusOverrideParameters = {
+        focused: true / null,
+        ? contexts: [+browsingContext.BrowsingContext],
+        ? userContexts: [+browser.UserContext],
+      }
+    </pre>
+   </dd>
+   <dt>Return Type</dt>
+   <dd>
+      <pre class="cddl" data-cddl-module="local-cddl">
+      emulation.SetFocusOverrideResult = EmptyResult
+      </pre>
+   </dd>
+</dl>
+
+A [=remote end=] has a <dfn>focus override configuration</dfn>, which is
+[=WebDriver configuration=] with [=WebDriver configuration/associated type=] boolean.
+
+<div algorithm>
+
+The <dfn export>WebDriver BiDi emulated focus</dfn> steps given
+[=/top-level traversable=] |top-level navigable| are:
+
+1. Let |focus override| be the result of [=get WebDriver configuration value=] of
+   [=focus override configuration=] for |top-level navigable|.
+
+1. If |focus override| is [=WebDriver configuration/unset=], return null.
+
+1. Return |focus override|.
+
+</div>
+
+<div algorithm="remote end steps for emulation.setFocusOverride">
+
+The [=remote end steps=] given |command parameters| are:
+
+1. Let |focused| be |command parameters|["<code>focused</code>"].
+
+1. If |focused| is null, set |focused| to [=WebDriver configuration/unset=].
+
+1. [=Try=] to [=store WebDriver configuration=]
+   [=focus override configuration=] |focused| for |command parameters|.
+
+1. Return [=success=] with data null.
+
+</div>
+
 #### The emulation.setForcedColorsModeThemeOverride Command ####  {#command-emulation-setForcedColorsModeThemeOverride}
 
 The <dfn export for=commands>emulation.setForcedColorsModeThemeOverride</dfn> command modifies
