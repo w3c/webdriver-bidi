@@ -114,6 +114,10 @@ spec: WEBDRIVER; urlPrefix: https://w3c.github.io/webdriver/
     text: set a property; url: dfn-set-a-property
     text: success; url: dfn-success
     text: table for cookie conversion; url: dfn-table-for-cookie-conversion
+    text: start the timer; url: dfn-start-the-timer
+    text: timeout; url: dfn-timeout
+    text: timeout fired flag; for: timer; url: dfn-timeout-fired-flag
+    text: timer; url: dfn-timer
     text: try; url: dfn-try
     text: trying; url: dfn-try
     text: unable to capture screen; url: dfn-unable-to-capture-screen
@@ -595,6 +599,7 @@ CommandData = (
   BrowsingContextCommand //
   EmulationCommand //
   InputCommand //
+  IoCommand //
   NetworkCommand //
   ScriptCommand //
   SessionCommand //
@@ -637,6 +642,7 @@ ResultData = (
   BrowsingContextResult /
   EmulationResult /
   InputResult /
+  IoResult /
   NetworkResult /
   ScriptResult /
   SessionResult /
@@ -800,7 +806,7 @@ with the following additional codes:
   <dd>Tried to remove an unknown [=network intercept=].
 
   <dt><dfn for=errors export>no such network data</dfn>
-  <dd>Tried to reference an unknown [=network data=].
+  <dd>Tried to reference an unknown [=network data=] or [=network stream record=].
 
   <dt><dfn for=errors export>no such node</dfn>
   <dd>Tried to deserialize an unknown <code>SharedReference</code>.
@@ -817,11 +823,20 @@ with the following additional codes:
   <dt><dfn for=errors export>no such storage partition</dfn>
   <dd>Tried to access data in a non-existent storage partition.
 
+  <dt><dfn for=errors export>no such stream</dfn>
+  <dd>Tried to access an unknown [=/stream=].
+
   <dt><dfn for=errors export>no such user context</dfn>
   <dd>Tried to reference an unknown [=user context=].
 
   <dt><dfn for=errors export>no such web extension</dfn>
   <dd>Tried to reference an unknown web extension.
+
+  <dt><dfn for=errors export>stream closed</dfn>
+  <dd>Tried to interact with a closed [=/stream=].
+
+  <dt><dfn for=errors export>stream read error</dfn>
+  <dd>Unable to read from a [=/stream=].
 
   <dt><dfn for=errors export>unable to close browser</dfn>
   <dd>Tried to close the browser, but failed to do so.
@@ -836,7 +851,8 @@ with the following additional codes:
   <dd>Tried to set a file input, but failed to do so.
 
   <dt><dfn for=errors export>unavailable network data</dfn>
-  <dd>Tried to get network data which was not collected or already evicted.
+  <dd>Tried to get network data which was not collected or already evicted, or
+  a network body stream which failed, was cancelled or was already read.
 
 </dl>
 
@@ -860,9 +876,13 @@ ErrorCode = "invalid argument" /
             "no such screencast" /
             "no such script" /
             "no such storage partition" /
+            "no such stream" /
             "no such user context" /
             "no such web extension" /
             "session not created" /
+            "stream closed" /
+            "stream read error" /
+            "timeout" /
             "unable to capture screen" /
             "unable to close browser" /
             "unable to set cookie" /
@@ -1835,11 +1855,20 @@ To <dfn>cleanup the session</dfn> given |session|:
    1. For each |collected data| in [=collected network data=], [=remove collector from data=]
       with |collected data| and |collector id|.
 
+1. For each |record| of a [=list/clone=] of |session|'s [=network stream
+   records=], [=release a network stream record=] given |session| and |record|.
+
 1. For each |screencast recording| in |session|'s [=screencast recordings map=]:
 
    1. [=Stop a screencast recording=] given |screencast recording|.
 
    1. [=map/Remove=] |screencast recording| from [=screencast recordings map=].
+
+1. For each <var ignore>stream id</var> → |stream settings| in |session|'s
+   [=readable stream settings map=], [=cancel an IO stream|cancel=]
+   |stream settings|[[=stream settings/stream=]].
+
+1. [=map/Clear=] |session|'s [=readable stream settings map=].
 
 1. If [=active sessions=] is [=list/empty=], [=cleanup remote end state=].
 
@@ -8109,6 +8138,465 @@ is legacy, user agent might run [=implementation-defined=] steps to respect the
 
 </div>
 
+## The io Module ## {#module-io}
+
+The <dfn export for=modules>io</dfn> module contains commands and events
+relating to IO operations.
+
+### Definition ### {#module-io-definition}
+
+{^remote end definition^}
+
+<pre class="cddl" data-cddl-module="remote-cddl">
+
+IoCommand = (
+  io.CancelStream //
+  io.ReadStream //
+)
+
+</pre>
+
+{^local end definition^}
+
+<pre class="cddl" data-cddl-module="local-cddl">
+
+IoResult = (
+   io.CancelStreamResult /
+   io.ReadStreamResult
+)
+</pre>
+
+An <dfn lt="IO stream|stream" export>IO stream</dfn> is a [=struct=] which
+represents a source of bytes that a [=local end=] can read with the commands
+of this module.
+
+An [=IO stream=] has the following [=struct/items=]:
+
+* <dfn for="IO stream">state</dfn>, which is "<code>readable</code>",
+  "<code>closed</code>" or "<code>errored</code>", initially
+  "<code>readable</code>".
+* <dfn for="IO stream">queue</dfn>, which is a [=/queue=] of [=byte sequences=],
+  initially empty. It holds the chunks which have been enqueued, but not read
+  yet.
+* <dfn for="IO stream">close requested</dfn>, which is a boolean, initially
+  false. It is true once the stream was asked to close, in which case no more
+  chunks can be enqueued.
+* <dfn for="IO stream">pending read</dfn>, which is an [=IO stream read
+  request=] or null, initially null.
+* <dfn for="IO stream">cancel steps</dfn>, which is null or an algorithm
+  accepting a string or null, initially null. It allows the creator of the
+  stream to be notified when the stream is cancelled, so that it can stop
+  producing bytes.
+
+An <dfn>IO stream read request</dfn> is a [=struct=] with the following
+[=struct/items=]:
+
+* <dfn for="IO stream read request">chunk steps</dfn>, which is an algorithm
+  accepting a [=byte sequence=]. It is run when a chunk is read.
+* <dfn for="IO stream read request">close steps</dfn>, which is an algorithm
+  accepting no arguments. It is run when the stream is closed and all of its
+  chunks have been read.
+* <dfn for="IO stream read request">error steps</dfn>, which is an algorithm
+  accepting no arguments. It is run when the stream is errored.
+
+The <dfn for="IO stream">queued size</dfn> of an [=IO stream=] is the sum of
+the [=byte sequence/length|lengths=] of the [=byte sequences=] in its [=IO
+stream/queue=].
+
+<div algorithm>
+
+To <dfn>enqueue a chunk into an IO stream</dfn> |stream| given a [=byte
+sequence=] |chunk|:
+
+1. If |stream|'s [=IO stream/state=] is not "<code>readable</code>" or
+   |stream|'s [=IO stream/close requested=] is true, return.
+
+1. If |stream|'s [=IO stream/pending read=] is not null:
+
+   1. Let |read request| be |stream|'s [=IO stream/pending read=].
+
+   1. Set |stream|'s [=IO stream/pending read=] to null.
+
+   1. Run |read request|'s [=IO stream read request/chunk steps=] given
+      |chunk|.
+
+   1. Return.
+
+1. [=queue/Enqueue=] |chunk| in |stream|'s [=IO stream/queue=].
+
+</div>
+
+<div algorithm>
+
+To <dfn>close an IO stream</dfn> |stream|:
+
+1. If |stream|'s [=IO stream/state=] is not "<code>readable</code>" or
+   |stream|'s [=IO stream/close requested=] is true, return.
+
+1. Set |stream|'s [=IO stream/close requested=] to true.
+
+1. If |stream|'s [=IO stream/queue=] is not [=list/is empty|empty=], return.
+
+   Note: In this case the stream becomes closed once its last chunk is read.
+
+1. Set |stream|'s [=IO stream/state=] to "<code>closed</code>".
+
+1. If |stream|'s [=IO stream/pending read=] is not null:
+
+   1. Let |read request| be |stream|'s [=IO stream/pending read=].
+
+   1. Set |stream|'s [=IO stream/pending read=] to null.
+
+   1. Run |read request|'s [=IO stream read request/close steps=].
+
+</div>
+
+<div algorithm>
+
+To <dfn>error an IO stream</dfn> |stream|:
+
+1. If |stream|'s [=IO stream/state=] is not "<code>readable</code>", return.
+
+1. Set |stream|'s [=IO stream/state=] to "<code>errored</code>".
+
+1. [=list/Empty=] |stream|'s [=IO stream/queue=].
+
+1. If |stream|'s [=IO stream/pending read=] is not null:
+
+   1. Let |read request| be |stream|'s [=IO stream/pending read=].
+
+   1. Set |stream|'s [=IO stream/pending read=] to null.
+
+   1. Run |read request|'s [=IO stream read request/error steps=].
+
+</div>
+
+<div algorithm>
+
+To <dfn>cancel an IO stream</dfn> |stream| with an optional string |reason|
+(default null):
+
+1. If |stream|'s [=IO stream/state=] is not "<code>readable</code>", return.
+
+1. Set |stream|'s [=IO stream/state=] to "<code>closed</code>".
+
+1. [=list/Empty=] |stream|'s [=IO stream/queue=].
+
+1. If |stream|'s [=IO stream/pending read=] is not null:
+
+   1. Let |read request| be |stream|'s [=IO stream/pending read=].
+
+   1. Set |stream|'s [=IO stream/pending read=] to null.
+
+   1. Run |read request|'s [=IO stream read request/close steps=].
+
+1. If |stream|'s [=IO stream/cancel steps=] is not null, run |stream|'s [=IO
+   stream/cancel steps=] given |reason|.
+
+</div>
+
+<div algorithm>
+
+To <dfn>read a chunk from an IO stream</dfn> |stream| given an [=IO stream
+read request=] |read request|:
+
+1. Assert: |stream|'s [=IO stream/pending read=] is null.
+
+1. If |stream|'s [=IO stream/queue=] is not [=list/is empty|empty=]:
+
+   1. Let |chunk| be the result of [=queue/dequeue|dequeuing=] from |stream|'s [=IO
+      stream/queue=].
+
+   1. If |stream|'s [=IO stream/close requested=] is true and |stream|'s [=IO
+      stream/queue=] is [=list/is empty|empty=], set |stream|'s [=IO
+      stream/state=] to "<code>closed</code>".
+
+   1. Run |read request|'s [=IO stream read request/chunk steps=] given
+      |chunk|.
+
+   1. Return.
+
+1. If |stream|'s [=IO stream/state=] is "<code>closed</code>", run |read
+   request|'s [=IO stream read request/close steps=] and return.
+
+1. If |stream|'s [=IO stream/state=] is "<code>errored</code>", run |read
+   request|'s [=IO stream read request/error steps=] and return.
+
+1. Set |stream|'s [=IO stream/pending read=] to |read request|.
+
+</div>
+
+A [=BiDi Session=] has a <dfn>readable stream settings map</dfn> which is a [=/map=] between
+a <code>io.Stream</code> and [=stream settings=].
+
+<dfn>Stream settings</dfn> is a [=struct=] with the following [=struct/items=]:
+
+* <dfn for="stream settings">stream</dfn>, which is an [=IO stream=].
+* <dfn for="stream settings">read command active</dfn>, which is a boolean,
+  initially false.
+* <dfn for="stream settings">remaining bytes</dfn>, which is a [=byte
+  sequence=], initially empty. It holds the bytes of a chunk which was read
+  from the [=stream settings/stream=], but not returned to the [=local end=]
+  yet.
+
+<div class="algorithm">
+
+To <dfn>get readable stream settings</dfn> given <var ignore>session</var> and |stream|:
+
+1. Let |stream map| be |session|'s [=readable stream settings map=].
+
+1. If |stream map| [=map/contains=] |stream|, return [=success=] with data
+   |stream map|[|stream|].
+
+1. Return [=error=] with [=error code=] [=no such stream=].
+
+</div>
+
+<div class="algorithm">
+
+To <dfn>remove a readable stream</dfn> given |session| and |stream|:
+
+1. Let |stream map| be |session|'s [=readable stream settings map=].
+
+1. If |stream map| [=map/contains=] |stream|, [=map/remove=] |stream map|[|stream|].
+
+</div>
+
+<div class="algorithm">
+
+To <dfn>take the bytes to return</dfn> given |stream settings|, |bytes| and
+|max size|:
+
+1. If |max size| is null, or the [=byte sequence/length=] of |bytes| is less
+   than or equal to |max size|:
+
+   1. Set |stream settings|[[=stream settings/remaining bytes=]] to an empty
+      [=byte sequence=].
+
+   1. Return |bytes|.
+
+1. Set |stream settings|[[=stream settings/remaining bytes=]] to |bytes|
+   without its first |max size| bytes.
+
+1. Return the first |max size| bytes of |bytes|.
+
+</div>
+
+### Types ### {#module-io-types}
+
+#### The io.ReadData Type #### {#type-io-ReadData}
+
+<pre class="cddl" data-cddl-module="local-cddl">
+io.ReadData = {
+  type: "bytes",
+  value: text / null,
+  done: bool
+}
+</pre>
+
+The <code>io.ReadData</code> type represents the result of reading a chunk
+from an [=IO stream=]. The <code>type</code> field indicates how the
+<code>value</code> field is encoded.
+
+
+#### The io.Stream Type #### {#type-io-Stream}
+
+{^remote end definition^} and {^local end definition^}
+
+<pre class="cddl" data-cddl-module="remote-cddl,local-cddl">
+io.Stream = text
+</pre>
+
+The <code>io.Stream</code> type represents a handle to an [=IO stream=].
+
+### Commands ### {#module-io-commands}
+
+#### The io.cancelStream Command ####  {#command-io-cancelStream}
+
+The <dfn export for=commands>io.cancelStream</dfn> command cancels an [=IO
+stream=] and removes its handle. The data which has not been read yet is
+discarded.
+
+<dl>
+  <dt>Command Type</dt>
+  <dd>
+    <pre class="cddl" data-cddl-module="remote-cddl">
+      io.CancelStream = (
+        method: "io.cancelStream",
+        params: io.CancelStreamParameters
+      )
+
+      io.CancelStreamParameters = {
+        stream: io.Stream,
+        ? reason: text,
+      }
+      </pre>
+   </dd>
+   <dt>Return Type</dt>
+   <dd>
+    <pre class="cddl" data-cddl-module="local-cddl">
+      io.CancelStreamResult = EmptyResult
+    </pre>
+  </dd>
+</dl>
+
+<div algorithm="remote end steps for io.cancelStream">
+The [=remote end steps=] given |session| and |command parameters| are:
+
+1. Let |stream id| be |command parameters|["<code>stream</code>"].
+
+1. Let |stream settings| be the result of [=trying=] to [=get readable stream settings=] with
+   |session| and |stream id|.
+
+1. If |command parameters| [=map/contains=] "<code>reason</code>", let |reason|
+   be |command parameters|["<code>reason</code>"]. Otherwise let |reason| be
+   null.
+
+1. Let |stream| be |stream settings|[[=stream settings/stream=]].
+
+1. [=Remove a readable stream=] given |session| and |stream id|.
+
+1. If |stream|'s [=IO stream/state=] is "<code>errored</code>", return
+   [=error=] with [=error code=] [=stream closed=].
+
+1. [=Cancel an IO stream|Cancel=] |stream| with |reason|.
+
+1. Return [=success=] with data null.
+
+</div>
+
+#### The io.readStream Command #### {#command-io-readStream}
+
+The <dfn export for=commands>io.readStream</dfn> command reads the next chunk of an
+[=IO stream=]. If provided, the <code>timeout</code> parameter specifies the
+maximum number of milliseconds to wait for the next chunk. If the timeout
+expires, the command returns an [=error=] with [=error code=] [=timeout=]
+without removing the stream. If provided, the <code>maxSize</code> parameter
+specifies the maximum number of bytes to return, before they are encoded.
+If the next chunk is larger, the command returns its first <code>maxSize</code> bytes,
+and the following invocations return the rest of the chunk before reading the stream again.
+Only one invocation for the same stream can be active at a time.
+Additional concurrent invocations return an [=error=] with [=error code=] [=stream read error=].
+
+<dl>
+  <dt>Command Type</dt>
+  <dd>
+    <pre class="cddl" data-cddl-module="remote-cddl">
+      io.ReadStream = (
+       method: "io.readStream",
+       params: io.ReadStreamParameters
+      )
+
+      io.ReadStreamParameters = {
+        stream: io.Stream,
+        ? maxSize: (js-uint .ge 1),
+        ? timeout: js-uint,
+      }
+    </pre>
+   </dd>
+   <dt>Return Type</dt>
+   <dd>
+    <pre class="cddl" data-cddl-module="local-cddl">
+      io.ReadStreamResult = io.ReadData
+    </pre>
+   </dd>
+</dl>
+
+
+<div algorithm="remote end steps for io.readStream">
+The [=remote end steps=] given |session| and |command parameters| are:
+
+1. Let |stream id| be |command parameters|["<code>stream</code>"].
+
+1. Let |timeout| be |command parameters|["<code>timeout</code>"] if present, or
+   null otherwise.
+
+1. Let |max size| be |command parameters|["<code>maxSize</code>"] if present,
+   or null otherwise.
+
+1. Let |stream settings| be the result of [=trying=] to [=get readable stream settings=] with
+   |session| and |stream id|.
+
+1. If |stream settings|[[=stream settings/read command active=]] is true,
+   return [=error=] with [=error code=] [=stream read error=].
+
+1. Let |remaining bytes| be |stream settings|[[=stream settings/remaining
+   bytes=]].
+
+1. If |remaining bytes| is not empty:
+
+   1. Let |bytes| be the result of [=take the bytes to return=] given |stream
+      settings|, |remaining bytes| and |max size|.
+
+   1. Return [=success=] with data a new <code>io.ReadData</code> with the
+      <code>type</code> field set to "<code>bytes</code>", the
+      <code>value</code> field set to [=forgiving-base64 encode=] |bytes| and
+      the <code>done</code> field set to false.
+
+1. Set |stream settings|[[=stream settings/read command active=]] to true.
+
+1. Let |stream| be |stream settings|[[=stream settings/stream=]].
+
+1. Let |timer| be a new [=timer=].
+
+1. If |timeout| is not null, [=start the timer=] with |timer| and |timeout|.
+
+1. Let |read result| be null.
+
+1. Let |read request| be a new [=IO stream read request=] with the following
+   [=struct/items=]:
+
+   <dl>
+     <dt>[=IO stream read request/chunk steps=], given |chunk|
+     <dd>Set |read result| to «[ "status" → "chunk", "bytes" → |chunk| ]».
+     <dt>[=IO stream read request/close steps=]
+     <dd>Set |read result| to «[ "status" → "closed" ]».
+     <dt>[=IO stream read request/error steps=]
+     <dd>Set |read result| to «[ "status" → "errored" ]».
+   </dl>
+
+1. [=Read a chunk from an IO stream|Read a chunk=] from |stream| given |read
+   request|.
+
+1. Wait until |read result| is not null, or |timer|'s [=timer/timeout fired flag=]
+   is set, whichever occurs first.
+
+1. Set |stream settings|[[=stream settings/read command active=]] to false.
+
+1. If |read result| is null:
+
+   1. Set |stream|'s [=IO stream/pending read=] to null.
+
+      Note: This withdraws |read request|, so that the next chunk stays in
+      the stream until a later <code>io.readStream</code> command reads it.
+
+   1. Return [=error=] with [=error code=] [=timeout=].
+
+1. If |read result|["status"] is "errored":
+
+   1. [=Remove a readable stream=] given |session| and |stream id|.
+
+   1. Return [=error=] with [=error code=] [=stream read error=].
+
+1. If |read result|["status"] is "closed":
+
+   1. [=Remove a readable stream=] given |session| and |stream id|.
+
+   1. Return [=success=] with data a new <code>io.ReadData</code> with the
+      <code>type</code> field set to "<code>bytes</code>", the
+      <code>value</code> field set to null and the <code>done</code> field
+      set to true.
+
+1. Let |bytes| be the result of [=take the bytes to return=] given |stream
+   settings|, |read result|["bytes"] and |max size|.
+
+1. Return [=success=] with data a new <code>io.ReadData</code> with the
+   <code>type</code> field set to "<code>bytes</code>", the
+   <code>value</code> field set to [=forgiving-base64 encode=] |bytes| and the
+   <code>done</code> field set to false.
+
+</div>
+
 ## The network Module ## {#module-network}
 
 The <dfn export for=modules>network</dfn> module contains commands and events
@@ -8127,8 +8615,10 @@ NetworkCommand = (
   network.ContinueResponse //
   network.ContinueWithAuth //
   network.DisownData //
+  network.DisownStream //
   network.FailRequest //
   network.GetData //
+  network.GetStream //
   network.ProvideResponse //
   network.RemoveDataCollector //
   network.RemoveIntercept //
@@ -8149,8 +8639,10 @@ NetworkResult = (
   network.ContinueResponseResult /
   network.ContinueWithAuthResult /
   network.DisownDataResult /
+  network.DisownStreamResult /
   network.FailRequestResult /
   network.GetDataResult /
+  network.GetStreamResult /
   network.ProvideResponseResult /
   network.RemoveDataCollectorResult /
   network.RemoveInterceptResult /
@@ -8200,7 +8692,8 @@ A <dfn>network data</dfn> is a [=/struct=] with:
 * [=struct/Item=] named <dfn for="network-data">type</dfn>, which is a <code>[=network.DataType=]</code>.
 
 A <dfn for="network">collector</dfn> is a [=/struct=] with:
-* [=struct/Item=] named <dfn for="network-collector">max encoded item size</dfn>, which is a js-uint;
+* [=struct/Item=] named <dfn for="network-collector">max encoded item size</dfn>, which is a js-uint or null;
+* [=struct/Item=] named <dfn for="network-collector">max buffer size</dfn>, which is a js-uint or null;
 * [=struct/item=] named <dfn for="network-collector">contexts</dfn>, which is a [=/list=] of [=navigable id=];
 * [=struct/item=] named <dfn for="network-collector">data types</dfn>, which is a [=/list=] of  <code>[=network.DataType=]</code>;
 * [=struct/item=] named <dfn for="network-collector">collector</dfn>, which is a <code>[=network.Collector=]</code>;
@@ -8211,6 +8704,15 @@ Note: [=network-collector/max encoded item size=] defines the limit per item (re
 and does not limit the size collected by the specific collector. The total size of all collected resources is
 limited by [=max total collected size=].
 
+Note: For a collector whose [=network-collector/collector type=] is
+"<code>stream</code>", [=network-collector/max encoded item size=] is null,
+and [=network-collector/max buffer size=] limits, for each body captured by
+the collector, the number of bytes which have been captured but not read yet.
+It doesn't limit the size of the body. These bytes also count towards the
+[=max total collected size=]. See [[#network-stream-collection]]. The
+[=network-collector/max buffer size=] of a collector whose
+[=network-collector/collector type=] is "<code>blob</code>" is null.
+
 A [=BiDi session=] has <dfn>network collectors</dfn> which is a [=/map=] between
 <code>[=network.Collector=]</code> and a [=network/collector=]. It is initially empty.
 
@@ -8218,8 +8720,9 @@ A [=remote end=] has <dfn>collected network data</dfn> which is a list of
 [=network data=]. It is initially empty.
 
 A [=remote end=] has a <dfn>max total collected size</dfn> which is a js-uint representing
-the size allocated to collect network data in [=collected network data=]. Its
-value is implementation-defined.
+the size allocated to collect network data in [=collected network data=] and
+in the [=network stream record/stream|streams=] of [=network stream records=].
+Its value is implementation-defined.
 
 Note: This allows implementations to set resource usage limits.
 It is expected that the limits are sufficiently large that users can depend on
@@ -8266,13 +8769,27 @@ To <dfn>match collector for navigable</dfn> given |collector| and |navigable|:
 </div>
 
 <div algorithm>
+A [=BiDi session=] |session| <dfn>has a blob collector</dfn> if there is a
+[=network/collector=] in |session|'s [=network collectors=]' [=map/values=]
+whose [=network-collector/collector type=] is "<code>blob</code>".
+
+</div>
+
+<div algorithm>
+A [=BiDi session=] |session| <dfn>has a stream collector</dfn> if there is a
+[=network/collector=] in |session|'s [=network collectors=]' [=map/values=]
+whose [=network-collector/collector type=] is "<code>stream</code>".
+
+</div>
+
+<div algorithm>
 The <dfn export>WebDriver BiDi clone network request body</dfn> steps given [=/request=] |request| are:
 
 1. If |request|'s [=request/body=] is null, return.
 
 1. For each |session| in [=active BiDi sessions=]:
 
-   1. If |session|'s [=network collectors=] is not [=list/empty=]:
+   1. If |session| [=has a blob collector=]:
 
       1. Let |collected data| be a [=network data=] with
          [=network-data/bytes=] set to null,
@@ -8296,7 +8813,7 @@ The <dfn export>WebDriver BiDi clone network response body</dfn> steps given |re
 
 1. For each |session| in [=active BiDi sessions=]:
 
-   1. If |session|'s [=network collectors=] is not [=list/empty=]:
+   1. If |session| [=has a blob collector=]:
 
       1. Let |collected data| be a [=network data=] with
          [=network-data/bytes=] set to null,
@@ -8309,7 +8826,11 @@ The <dfn export>WebDriver BiDi clone network response body</dfn> steps given |re
 
       1. [=list/Append=] |collected data| to [=collected network data=].
 
-      1. Return.
+      1. [=Break=].
+
+1. If any [=BiDi session=] in [=active BiDi sessions=] [=has a stream
+   collector=], [=clone a body for network stream records=] given |request|,
+   "<code>response</code>" and |response body|.
 
 </div>
 
@@ -8409,8 +8930,10 @@ To <dfn>maybe collect network data</dfn> given [=/request=] |request|,
 
    1. For each |collector| in |session|'s [=network collectors=]:
 
-      1. If |collector|'s [=network-collector/data types=] [=list/contains=] |data type| and if
-         [=match collector for navigable=] with |collector| and |top-level navigable|:
+      1. If |collector|'s [=network-collector/collector type=] is
+         "<code>blob</code>", |collector|'s [=network-collector/data types=]
+         [=list/contains=] |data type| and if [=match collector for navigable=]
+         with |collector| and |top-level navigable|:
 
          1. [=list/Append=] |collector| to |collectors|.
 
@@ -8459,7 +8982,8 @@ To <dfn>maybe collect network data</dfn> given [=/request=] |request|,
 </div>
 
 <div algorithm>
-To <dfn>allocate size to record data</dfn> given |size|:
+To <dfn>allocate size to record data</dfn> given |size| and an optional
+[=network stream record=] |target record| (default null):
 
 1. Let |available size| be [=max total collected size=].
 
@@ -8473,17 +8997,49 @@ To <dfn>allocate size to record data</dfn> given |size|:
 
       1. [=list/Append=] |collected data| to |already collected data|
 
-1. If |size| is greater than |available size|:
+1. For each |session| in [=active BiDi sessions=]:
 
-   1. For each |collected data| in |already collected data|:
+   1. For each |record| in |session|'s [=network stream records=]:
 
-      1. Increase |available size| by |collected data|'s [=network-data/size=].
+      1. Let |stream| be |record|'s [=network stream record/stream=].
 
-      1. Set |collected data|'s [=network-data/bytes=] field to null.
+      1. If |stream| is null, [=iteration/continue=].
 
-      1. Set |collected data|'s [=network-data/size=] field to null.
+      1. Let |queued size| be |stream|'s [=IO stream/queued size=].
 
-      1. If |available size| is greater than or equal to |size|, return.
+      1. If |queued size| is 0, [=iteration/continue=].
+
+      1. Decrease |available size| by |queued size|.
+
+      1. If |record| is not |target record|, [=list/append=] |record| to
+         |already collected data|.
+
+         Note: The bytes which are already held for |target record| are not
+         discarded to make room for its next bytes.
+
+1. If |size| is less than or equal to |available size|, return.
+
+1. Sort |already collected data| so that its items are in the order in which
+   they were created, oldest first.
+
+1. For each |item| in |already collected data|:
+
+   1. If |item| is a [=network data=]:
+
+      1. Increase |available size| by |item|'s [=network-data/size=].
+
+      1. Set |item|'s [=network-data/bytes=] field to null.
+
+      1. Set |item|'s [=network-data/size=] field to null.
+
+   1. Otherwise:
+
+      1. Increase |available size| by the [=IO stream/queued size=] of
+         |item|'s [=network stream record/stream=].
+
+      1. [=Fail a network stream record=] given |item|.
+
+   1. If |available size| is greater than or equal to |size|, return.
 
 </div>
 
@@ -8497,6 +9053,226 @@ To <dfn>remove collector from data</dfn> given |collected data| and |collector i
    1. If |collected data|'s [=network-data/collectors=] is [=list/empty=]:
 
       1. [=list/Remove=] |collected data| from [=collected network data=].
+
+</div>
+
+### Network Stream Collection ### {#network-stream-collection}
+
+A [=network/collector=] whose [=network-collector/collector type=] is
+"<code>stream</code>" captures response bodies, so that the [=local end=] can
+read them with the [[#module-io|io]] module while they are being received.
+Each body captured for such a collector is represented by a [=network stream
+record=], which is owned by the [=BiDi session=] of the collector. The bytes of
+the body are read from a [=body/clone=] of it, and are held in the [=IO
+stream=] of the record until the [=local end=] reads them, within the
+[=network-collector/max buffer size=] of the collector and the [=max total
+collected size=].
+
+A body is identified by a [=request id=], a [=redirect count=] and a
+<code>[=network.DataType=]</code>. Each redirect of a request results in a new
+response body.
+
+A <dfn>network stream record</dfn> is a [=/struct=] with:
+* [=struct/Item=] named <dfn for="network stream record">collector</dfn>, which
+  is a <code>[=network.Collector=]</code>;
+* [=struct/Item=] named <dfn for="network stream record">request</dfn>, which
+  is a [=request id=];
+* [=struct/Item=] named <dfn for="network stream record">redirect count</dfn>,
+  which is a js-uint;
+* [=struct/Item=] named <dfn for="network stream record">type</dfn>, which is a
+  <code>[=network.DataType=]</code>;
+* [=struct/Item=] named <dfn for="network stream record">max buffer size</dfn>,
+  which is a js-uint;
+* [=struct/Item=] named <dfn for="network stream record">cloned body</dfn>,
+  which is a [=/body=] or null, initially null. It is the [=body/clone=] from
+  which the bytes of the body are read;
+* [=struct/Item=] named <dfn for="network stream record">stream</dfn>, which
+  is an [=IO stream=] or null, initially null. It is null until the body is
+  available;
+* [=struct/Item=] named <dfn for="network stream record">handle</dfn>, which is
+  an <code>io.Stream</code> or null, initially null.
+
+A [=BiDi session=] has <dfn>network stream records</dfn> which is a [=/list=]
+of [=network stream records=]. It is initially empty.
+
+<div algorithm>
+To <dfn>get a network stream record</dfn> given |session|, |collector id|,
+|request id|, |redirect count| and |data type|:
+
+1. For each |record| in |session|'s [=network stream records=]:
+
+   1. If |record|'s [=network stream record/collector=] is |collector id|,
+      |record|'s [=network stream record/request=] is |request id|, |record|'s
+      [=network stream record/redirect count=] is |redirect count| and
+      |record|'s [=network stream record/type=] is |data type|, return
+      |record|.
+
+1. Return null.
+
+</div>
+
+<div algorithm>
+To <dfn>prepare network stream records</dfn> given |request| and |data type|:
+
+1. If no [=BiDi session=] in [=active BiDi sessions=] [=has a stream
+   collector=], return.
+
+1. Let |navigable| be [=get navigable for request=] with |request|.
+
+1. If |navigable| is null, return.
+
+1. Let |top-level navigable| be |navigable|'s [=navigable/top-level traversable=].
+
+1. For each |session| in [=active BiDi sessions=]:
+
+   1. For each |collector id| → |collector| of |session|'s [=network
+      collectors=]:
+
+      1. If |collector|'s [=network-collector/collector type=] is not
+         "<code>stream</code>", [=iteration/continue=].
+
+      1. If |collector|'s [=network-collector/data types=] does not
+         [=list/contain=] |data type|, [=iteration/continue=].
+
+      1. If [=match collector for navigable=] with |collector| and |top-level
+         navigable| is false, [=iteration/continue=].
+
+      1. If [=get a network stream record=] with |session|, |collector id|,
+         |request|'s [=request id=], |request|'s [=redirect count=] and |data
+         type| is not null, [=iteration/continue=].
+
+      1. Let |record| be a new [=network stream record=] with
+         [=network stream record/collector=] set to |collector id|,
+         [=network stream record/request=] set to |request|'s [=request id=],
+         [=network stream record/redirect count=] set to |request|'s
+         [=redirect count=],
+         [=network stream record/type=] set to |data type| and
+         [=network stream record/max buffer size=] set to |collector|'s
+         [=network-collector/max buffer size=].
+
+      1. [=list/Append=] |record| to |session|'s [=network stream records=].
+
+</div>
+
+<div algorithm>
+To <dfn>clone a body for network stream records</dfn> given |request|, |data
+type| and |body|:
+
+1. For each |session| in [=active BiDi sessions=]:
+
+   1. For each |collector id| of the [=map/keys=] of |session|'s [=network
+      collectors=]:
+
+      1. Let |record| be [=get a network stream record=] with |session|,
+         |collector id|, |request|'s [=request id=], |request|'s [=redirect
+         count=] and |data type|.
+
+      1. If |record| is null, or |record|'s [=network stream record/stream=]
+         is not null, [=iteration/continue=].
+
+      1. Let |cloned body| be the [=body/clone=] of |body|.
+
+      1. Set |record|'s [=network stream record/cloned body=] to |cloned
+         body|.
+
+      1. Let |cancel steps| given <var ignore>reason</var> be this step:
+         [=ReadableStream/Cancel=] |cloned body|'s [=body/stream=] with
+         undefined.
+
+      1. Let |stream| be a new [=IO stream=] with [=IO stream/cancel steps=]
+         set to |cancel steps|.
+
+      1. Set |record|'s [=network stream record/stream=] to |stream|.
+
+      1. Let |processBodyChunk| given |bytes| be this step: [=append bytes to
+         a network stream record=] given |record| and |bytes|.
+
+      1. Let |processEndOfBody| be this step: [=close an IO stream|close=]
+         |stream|.
+
+      1. Let |processBodyError| given <var ignore>error</var> be this step:
+         [=error an IO stream|error=] |stream|.
+
+      1. [=body/Incrementally read=] |cloned body| given |processBodyChunk|,
+         |processEndOfBody| and |processBodyError|.
+
+</div>
+
+<div algorithm>
+To <dfn>append bytes to a network stream record</dfn> given |record| and
+|bytes|:
+
+1. Let |stream| be |record|'s [=network stream record/stream=].
+
+1. If |stream|'s [=IO stream/state=] is not "<code>readable</code>", return.
+
+1. If |stream|'s [=IO stream/pending read=] is not null:
+
+   1. [=Enqueue a chunk into an IO stream|Enqueue=] |bytes| into |stream|.
+
+   1. Return.
+
+1. Let |size| be the [=byte sequence/length=] of |bytes|.
+
+1. Let |queued size| be |stream|'s [=IO stream/queued size=].
+
+1. If |queued size| is not 0, and the sum of |queued size| and |size| is
+   greater than |record|'s [=network stream record/max buffer size=], [=fail
+   a network stream record=] given |record| and return.
+
+1. If |size| is greater than [=max total collected size=], [=fail a network
+   stream record=] given |record| and return.
+
+1. [=Allocate size to record data=] given |size| and |record|.
+
+1. [=Enqueue a chunk into an IO stream|Enqueue=] |bytes| into |stream|.
+
+</div>
+
+<div algorithm>
+To <dfn>fail a network stream record</dfn> given |record|:
+
+1. [=Error an IO stream|Error=] |record|'s [=network stream record/stream=].
+
+   Note: This discards the bytes which haven't been read yet. The next
+   <code>io.readStream</code> command for the stream returns an [=error=]
+   with [=error code=] [=stream read error=].
+
+1. [=ReadableStream/Cancel=] |record|'s [=network stream record/cloned
+   body=]'s [=body/stream=] with undefined.
+
+</div>
+
+<div algorithm>
+To <dfn>remove pending network stream records</dfn> given |request| and |data
+type|:
+
+1. For each |session| in [=active BiDi sessions=]:
+
+   1. For each |record| of a [=list/clone=] of |session|'s [=network stream
+      records=]:
+
+      1. If |record|'s [=network stream record/request=] is |request|'s
+         [=request id=], |record|'s [=network stream record/redirect count=] is
+         |request|'s [=redirect count=], |record|'s [=network stream
+         record/type=] is |data type| and |record|'s [=network stream
+         record/stream=] is null, [=list/remove=] |record| from
+         |session|'s [=network stream records=].
+
+</div>
+
+<div algorithm>
+To <dfn>release a network stream record</dfn> given |session| and |record|:
+
+1. Let |handle| be |record|'s [=network stream record/handle=].
+
+1. If |handle| is not null, [=remove a readable stream=] given |session| and
+   |handle|.
+
+1. If |record|'s [=network stream record/stream=] is not null, [=cancel an IO
+   stream|cancel=] |record|'s [=network stream record/stream=].
+
+1. [=list/Remove=] |record| from |session|'s [=network stream records=].
 
 </div>
 
@@ -8858,14 +9634,15 @@ The <code><dfn>network.Collector</dfn></code> type represents the id of a [=netw
 {^Remote end definition^} and {^local end definition^}
 
 <pre class="cddl" data-cddl-module="local-cddl,remote-cddl">
-network.CollectorType = "blob"
+network.CollectorType = "blob" / "stream"
 </pre>
 
-Note: In the future we might also support the "stream" collector type for clients
-which want to read the data gathered by a given collector via a stream.
-
 The <code><dfn>network.CollectorType</dfn></code> type represents the different types of data collectors
-that can be added.
+that can be added. A "<code>blob</code>" collector collects complete bodies,
+which can be retrieved with <code>network.getData</code>. A
+"<code>stream</code>" collector captures response bodies while they are being
+received, which can be read with <code>network.getStream</code> and the
+[[#module-io|io]] module.
 
 #### The network.Cookie Type #### {#type-network-Cookie}
 
@@ -9903,11 +10680,20 @@ The <dfn export for=commands>network.addDataCollector</dfn> adds a
 
       network.AddDataCollectorParameters = {
         dataTypes: [+network.DataType],
-        maxEncodedDataSize: js-uint,
-        ? collectorType: network.CollectorType .default "blob",
+        (network.BlobCollectorParameters // network.StreamCollectorParameters),
         ? contexts: [+browsingContext.BrowsingContext],
         ? userContexts: [+browser.UserContext],
       }
+
+      network.BlobCollectorParameters = (
+        collectorType: "blob",
+        maxEncodedDataSize: js-uint,
+      )
+
+      network.StreamCollectorParameters = (
+        collectorType: "stream",
+        maxBufferSize: js-uint,
+      )
     </pre>
    </dd>
    <dt>Return Type</dt>
@@ -9934,20 +10720,45 @@ The [=remote end steps=] given |session| and |command parameters| are:
 1. Let |data types| be [=set/create|create a set=] with
    |command parameters|["<code>dataTypes</code>"].
 
-1. Let |max encoded item size| be |command parameters|
-   ["<code>maxEncodedDataSize</code>"].
-
-   Note: The <code>maxEncodedDataSize</code> parameter represents
-   [=network-collector/max encoded item size=] and limits the size of each request collected by the
-   given collector, not the total collector's collected size.
-
-   Note: Different implementations might support different encodings, which means the
-   encoded size might be different between browsers. Therefore, for the same data collector
-   configuration, some network data might fit the [=network-collector/max encoded item size=] only
-   in some implementations.
-
 1. Let |collector type| be |command parameters|
    ["<code>collectorType</code>"].
+
+1. Let |max encoded item size| be null.
+
+1. Let |max buffer size| be null.
+
+1. If |collector type| is "<code>blob</code>":
+
+   1. Set |max encoded item size| to |command parameters|
+      ["<code>maxEncodedDataSize</code>"].
+
+      Note: The <code>maxEncodedDataSize</code> parameter represents
+      [=network-collector/max encoded item size=] and limits the size of each request collected by the
+      given collector, not the total collector's collected size.
+
+      Note: Different implementations might support different encodings, which means the
+      encoded size might be different between browsers. Therefore, for the same data collector
+      configuration, some network data might fit the [=network-collector/max encoded item size=] only
+      in some implementations.
+
+1. Otherwise:
+
+   1. Assert: |collector type| is "<code>stream</code>".
+
+   1. If |data types| [=set/contains=] "<code>request</code>", return
+      [=error=] with [=error code=] [=unsupported operation=].
+
+      Issue: Support capturing request bodies with a collector whose
+      [=network-collector/collector type=] is "<code>stream</code>".
+
+   1. Set |max buffer size| to |command parameters|
+      ["<code>maxBufferSize</code>"].
+
+      Note: The <code>maxBufferSize</code> parameter represents
+      [=network-collector/max buffer size=]. It limits, for each body captured
+      by the given collector, the number of bytes which have been captured but
+      not read yet, before base64 encoding. It doesn't limit the size of the
+      body, nor the total size held for the collector.
 
 1. Let |input user context ids| be an empty [=/set=].
 
@@ -9958,8 +10769,13 @@ The [=remote end steps=] given |session| and |command parameters| are:
 1. If |input user context ids| is not empty and |input context ids| is not
    empty, return [=error=] with [=error code=] [=invalid argument=].
 
-1. If |max encoded item size| is 0 or |max encoded item size| is greater than
-   [=max total collected size=], return [=error=] with [=error code=] [=invalid argument=].
+1. If |max encoded item size| is not null, and |max encoded item size| is 0 or
+   |max encoded item size| is greater than [=max total collected size=], return
+   [=error=] with [=error code=] [=invalid argument=].
+
+1. If |max buffer size| is not null, and |max buffer size| is 0 or |max buffer
+   size| is greater than [=max total collected size=], return [=error=] with
+   [=error code=] [=invalid argument=].
 
 1. If |input context ids| is not [=set/empty=]:
 
@@ -9981,6 +10797,7 @@ The [=remote end steps=] given |session| and |command parameters| are:
 
 1. Let |collector| be a [=network/collector=] with
    [=network-collector/max encoded item size=] field set to |max encoded item size|,
+   [=network-collector/max buffer size=] field set to |max buffer size|,
    [=network-collector/data types=] field set to |data types|,
    [=network-collector/collector=] field set to |collector id|,
    [=network-collector/collector type=] field set to |collector type|,
@@ -10384,11 +11201,82 @@ The [=remote end steps=] given |session| and |command parameters| are:
 1. If |collectors| does not [=map/contain=] |collector id|, return
    [=error=] with [=error code=] [=no such network collector=].
 
+1. If |collectors|[|collector id|]'s [=network-collector/collector type=] is
+   "<code>stream</code>", return [=error=] with [=error code=] [=invalid
+   argument=].
+
 1. Let |collected data| be [=get collected data=] with |request id| and |data type|.
 
 1. If |collected data| is null, return [=error=] with [=error code=] [=no such network data=].
 
 1. [=Remove collector from data=] with |collected data| and |collector id|.
+
+1. Return [=success=] with data [=null=].
+
+</div>
+
+#### The network.disownStream Command ####  {#command-network-disownStream}
+
+The <dfn export for=commands>network.disownStream</dfn> command releases a
+response body captured by a [=network/collector=] whose
+[=network-collector/collector type=] is "<code>stream</code>". Releasing the
+body also releases its [=/stream=] handle.
+
+The <code>redirectCount</code> parameter selects the body, as for
+[=commands/network.getStream=].
+
+<dl>
+   <dt>Command Type</dt>
+   <dd>
+    <pre class="cddl" data-cddl-module="remote-cddl">
+      network.DisownStream = (
+        method: "network.disownStream",
+        params: network.DisownStreamParameters
+      )
+
+      network.DisownStreamParameters = {
+        collector: network.Collector,
+        dataType: network.DataType,
+        redirectCount: js-uint,
+        request: network.Request,
+      }
+    </pre>
+   </dd>
+   <dt>Return Type</dt>
+   <dd>
+      <pre class="cddl" data-cddl-module="local-cddl">
+      network.DisownStreamResult = EmptyResult
+      </pre>
+   </dd>
+</dl>
+
+<div algorithm="remote end steps for network.disownStream">
+The [=remote end steps=] given |session| and |command parameters| are:
+
+1. Let |collector id| be |command parameters|["<code>collector</code>"].
+
+1. Let |data type| be |command parameters|["<code>dataType</code>"].
+
+1. Let |redirect count| be |command parameters|["<code>redirectCount</code>"].
+
+1. Let |request id| be |command parameters|["<code>request</code>"].
+
+1. Let |collectors| be |session|'s [=network collectors=].
+
+1. If |collectors| does not [=map/contain=] |collector id|, return [=error=]
+   with [=error code=] [=no such network collector=].
+
+1. If |collectors|[|collector id|]'s [=network-collector/collector type=] is not
+   "<code>stream</code>", return [=error=] with [=error code=] [=invalid
+   argument=].
+
+1. Let |record| be [=get a network stream record=] with |session|, |collector
+   id|, |request id|, |redirect count| and |data type|.
+
+1. If |record| is null, return [=error=] with [=error code=] [=no such network
+   data=].
+
+1. [=Release a network stream record=] given |session| and |record|.
 
 1. Return [=success=] with data [=null=].
 
@@ -10453,6 +11341,10 @@ The [=remote end steps=] given |session| and |command parameters| are:
 The <dfn export for=commands>network.getData</dfn> command retrieves a
 network data if it is available.
 
+This command does not work with collectors whose
+[=network-collector/collector type=] is "<code>stream</code>". To read a body
+captured by such a collector, use [=commands/network.getStream=] instead.
+
 <dl>
    <dt>Command Type</dt>
    <dd>
@@ -10498,6 +11390,10 @@ The [=remote end steps=] given |session| and |command parameters| are:
    1. If |collectors| does not [=map/contain=] |collector id|, return
       [=error=] with [=error code=] [=no such network collector=].
 
+   1. If |collectors|[|collector id|]'s [=network-collector/collector type=] is
+      "<code>stream</code>", return [=error=] with [=error code=] [=invalid
+      argument=].
+
 1. Let |disown| be |command parameters|["<code>disown</code>"].
 
 1. If |disown| is true and |collector id| is null, return [=error=]
@@ -10530,6 +11426,106 @@ The [=remote end steps=] given |session| and |command parameters| are:
 1. If |disown| is true, [=remove collector from data=] with |collected data| and |collector id|.
 
 1. Return [=success=] with data |body|.
+
+</div>
+
+#### The network.getStream Command ####  {#command-network-getStream}
+
+The <dfn export for=commands>network.getStream</dfn> command returns a handle
+to a [=/stream=] from which a response body captured by a
+[=network/collector=] can be read with <code>io.readStream</code>, while the
+body is being received.
+
+The <code>redirectCount</code> parameter selects the body. It corresponds to
+the <code>redirectCount</code> field of the
+<code>network.responseStarted</code> event for the response.
+
+<dl>
+   <dt>Command Type</dt>
+   <dd>
+      <pre class="cddl" data-cddl-module="remote-cddl">
+      network.GetStream = (
+        method: "network.getStream",
+        params: network.GetStreamParameters
+      )
+
+      network.GetStreamParameters = {
+        collector: network.Collector,
+        dataType: network.DataType,
+        redirectCount: js-uint,
+        request: network.Request,
+      }
+      </pre>
+   </dd>
+   <dt>Return Type</dt>
+   <dd>
+    <pre class="cddl" data-cddl-module="local-cddl">
+      network.GetStreamResult = {
+        stream: io.Stream,
+      }
+    </pre>
+   </dd>
+</dl>
+
+<div algorithm="remote end steps for network.getStream">
+The [=remote end steps=] given |session| and |command parameters| are:
+
+1. Let |collector id| be |command parameters|["<code>collector</code>"].
+
+1. Let |data type| be |command parameters|["<code>dataType</code>"].
+
+1. Let |redirect count| be |command parameters|["<code>redirectCount</code>"].
+
+1. Let |request id| be |command parameters|["<code>request</code>"].
+
+1. Let |collectors| be |session|'s [=network collectors=].
+
+1. If |collectors| does not [=map/contain=] |collector id|, return [=error=]
+   with [=error code=] [=no such network collector=].
+
+1. If |collectors|[|collector id|]'s [=network-collector/collector type=] is not
+   "<code>stream</code>", return [=error=] with [=error code=] [=invalid
+   argument=].
+
+1. Let |record| be [=get a network stream record=] with |session|, |collector
+   id|, |request id|, |redirect count| and |data type|.
+
+1. If |record| is null, return [=error=] with [=error code=] [=no such network
+   data=].
+
+1. If |record|'s [=network stream record/stream=] is null:
+
+   1. Wait until |record|'s [=network stream record/stream=] is not null,
+      or |session|'s [=network stream records=] does not [=list/contain=]
+      |record|, whichever occurs first.
+
+   1. If |session|'s [=network stream records=] does not [=list/contain=]
+      |record|, return [=error=] with [=error code=] [=no such network data=].
+
+1. If |record|'s [=network stream record/handle=] is not null:
+
+   1. If |session|'s [=readable stream settings map=] does not [=map/contain=]
+      |record|'s [=network stream record/handle=], return [=error=] with
+      [=error code=] [=unavailable network data=].
+
+   1. Return [=success=] with data a [=/map=] matching the
+      <code>network.GetStreamResult</code> production, with the
+      <code>stream</code> field set to |record|'s [=network stream
+      record/handle=].
+
+1. Let |stream id| be the string representation of a [[!RFC9562|UUID]].
+
+1. Let |stream settings| be a new [=stream settings=] with [=stream
+   settings/stream=] set to |record|'s [=network stream record/stream=].
+
+1. Set |session|'s [=readable stream settings map=][|stream id|] to |stream
+   settings|.
+
+1. Set |record|'s [=network stream record/handle=] to |stream id|.
+
+1. Return [=success=] with data a [=/map=] matching the
+   <code>network.GetStreamResult</code> production, with the
+   <code>stream</code> field set to |stream id|.
 
 </div>
 
@@ -10634,6 +11630,12 @@ The [=remote end steps=] given |session| and |command parameters| are:
 
 1. For |collected data| in [=collected network data=], [=remove collector from data=]
    with |collected data| and |collector id|.
+
+1. For each |record| of a [=list/clone=] of |session|'s [=network stream
+   records=]:
+
+   1. If |record|'s [=network stream record/collector=] is |collector id|,
+      [=release a network stream record=] given |session| and |record|.
 
 1. Return [=success=] with data [=null=].
 
@@ -11278,6 +12280,9 @@ error</dfn> steps given [=/request=] |request|:
 
 1. [=Maybe abort network response body collection=] with |request|.
 
+1. [=Remove pending network stream records=] given |request| and
+   "<code>response</code>".
+
 1. For each |session| in the [=set of sessions for which an event is enabled=]
    given "<code>network.fetchError</code>" and |related navigables|:
 
@@ -11335,6 +12340,9 @@ given [=/request=] |request| and [=/response=] |response|:
    set.
 
 1. [=Maybe collect network response body=] with |request| and |response|.
+
+1. [=Remove pending network stream records=] given |request| and
+   "<code>response</code>".
 
 1. Let |sessions| be the [=set of sessions for which an event is enabled=]
    given "<code>network.responseCompleted</code>" and |related navigables|.
@@ -11399,6 +12407,9 @@ given [=/request=] |request| and [=/response=] |response|:
    set.
 
 1. Let |response status| be "<code>incomplete</code>".
+
+1. [=Prepare network stream records=] with |request| and
+   "<code>response</code>".
 
 1. Let |sessions| be the [=set of sessions for which an event is enabled=]
    given "<code>network.responseStarted</code>" and |related navigables|.
